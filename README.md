@@ -41,7 +41,7 @@ out = {lower_bound_bin : (threshold, row normalized confusion matrix, local vs. 
 
 ```
 
-where the local vs global prevalence is a linear interpolation of the local prevalence in the given bin vs. the global prevalence of the entire dataset. 
+where the local vs global prevalence is a linear interpolation of the local prevalence in the given bin vs. the global prevalence of the entire dataset, estimated as the sum of the output probabilities.
 
 ### Adjustment step
 

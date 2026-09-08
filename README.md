@@ -37,10 +37,7 @@ out = gapcc.build_gapcc(
 The output is a dictionary of the form:
 
 ```
-out = {lower_bound_bin : (threshold,
-                          row normalized confusion matrix,
-                          local vs. global prevalence function)
-                          }
+out = {lower_bound_bin : (threshold, row normalized confusion matrix, local vs. global prevalence function)}
 
 ```
 

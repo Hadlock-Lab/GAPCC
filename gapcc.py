@@ -16,6 +16,50 @@ from time import time
 from numba import jit
 logging.getLogger().setLevel(logging.INFO)
 
+def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bin_floor = 10):
+    bin_assign_full = np.searchsorted(bins, Y_probs[:,1]) - 1
+
+    n_bins = len(bins) - 1 
+    idx = np.concatenate([sel_pos, sel_neg])
+
+    Y_use = Y[idx]
+    Y_probs_use = Y_probs[idx, 1]
+    
+    bin_assign = np.searchsorted(bins, Y_probs_use) - 1
+
+    bad_bins = [b for b in range(n_bins) if (bin_assign == b).sum() == 0]
+
+    print(bad_bins)
+
+    if len(bad_bins) == 0:
+        return np.concatenate([sel_pos, sel_neg])
+
+    bad_bin_idx = [(bin_assign_full == b) for b in bad_bins]
+    
+    pos_new_idx = []
+    neg_new_idx = []
+
+    for bin_mask in bad_bin_idx:
+        len_bin = bin_mask.sum()
+
+        bin_idx = np.where(bin_mask == True)[0]
+        print(len_bin)
+
+        n_resample = np.random.randint(bin_floor, high = int(len_bin/2))
+
+        print(n_resample)
+        bin_sample = np.random.choice(bin_idx, size = n_resample, replace = False)
+        #print(bin_sample)
+
+        pos_new_idx.extend([b for b in bin_sample if b in pos_idx])
+        neg_new_idx.extend([b for b in bin_sample if b in neg_idx])
+    #print(np.unique(pos_new_idx, return_counts = True))#, print(len(neg_new_idx))
+    
+    sel_pos = np.concatenate([np.random.choice(sel_pos, size = len(sel_pos) - len(pos_new_idx), replace = False), np.array(pos_new_idx)])
+    sel_neg = np.concatenate([np.random.choice(sel_neg, size = len(sel_neg) - len(neg_new_idx), replace = False), np.array(neg_new_idx)])
+
+
+
 
 def generate_data(dist1, dist0, N = 10_000, alpha = .5, train_test = True, test_size = .25, seed = None):
                   
@@ -142,7 +186,8 @@ def _estimate_imbalance_per_bin(Y_probs_full, Y, bins, pos_idx, neg_idx, alpha, 
 
         sel_pos = np.random.choice(pos_idx, size=n_draw_pos, replace=False)
         sel_neg = np.random.choice(neg_idx, size=n_draw_neg, replace=False)
-        idx = np.concatenate([sel_pos, sel_neg])
+
+        idx = reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bin_floor = 10)
 
         Y_sub = Y[idx]
         Y_probs = Y_probs_full[idx]        # <-- reuse, no model call here

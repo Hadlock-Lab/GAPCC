@@ -187,7 +187,7 @@ def _estimate_imbalance_per_bin(Y_probs_full, Y, bins, pos_idx, neg_idx, alpha, 
         sel_pos = np.random.choice(pos_idx, size=n_draw_pos, replace=False)
         sel_neg = np.random.choice(neg_idx, size=n_draw_neg, replace=False)
 
-        idx = reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bin_floor = 10)
+        idx = reasmple_empty_bins(bins, Y, Y_probs_full, sel_pos, sel_neg, pos_idx, neg_idx, bin_floor = 10)
 
         Y_sub = Y[idx]
         Y_probs = Y_probs_full[idx]        # <-- reuse, no model call here

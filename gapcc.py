@@ -29,10 +29,12 @@ def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bi
 
     bad_bins = [b for b in range(n_bins) if (bin_assign == b).sum() == 0]
 
-    print(bad_bins)
+    
 
     if len(bad_bins) == 0:
         return np.concatenate([sel_pos, sel_neg])
+    else: 
+        print('Empty bins: ',  bad_bins)
 
     bad_bin_idx = [(bin_assign_full == b) for b in bad_bins]
     

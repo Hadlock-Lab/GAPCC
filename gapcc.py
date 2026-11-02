@@ -60,6 +60,7 @@ def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bi
     sel_pos = np.concatenate([np.random.choice(sel_pos, size = len(sel_pos) - len(pos_new_idx), replace = False), np.array(pos_new_idx)])
     sel_neg = np.concatenate([np.random.choice(sel_neg, size = len(sel_neg) - len(neg_new_idx), replace = False), np.array(neg_new_idx)])
 
+    return np.concatenate([sel_pos, sel_neg])
 
 
 

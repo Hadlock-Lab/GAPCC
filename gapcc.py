@@ -45,11 +45,16 @@ def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bi
         len_bin = bin_mask.sum()
 
         bin_idx = np.where(bin_mask == True)[0]
-        print(len_bin)
+        #print(len_bin)
 
-        n_resample = np.random.randint(bin_floor, high = int(len_bin/2))
+        if 2*bin_floor >= len_bin:
+            high = len(bin)
+        else:
+            high = int(len_bin)/2
+            
+        n_resample = np.random.randint(bin_floor, high = high)
 
-        print(n_resample)
+        #print(n_resample)
         bin_sample = np.random.choice(bin_idx, size = n_resample, replace = False)
         #print(bin_sample)
 

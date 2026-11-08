@@ -76,8 +76,26 @@ def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bi
         neg_new_idx.extend([b for b in bin_sample if b in neg_idx])
     #print(np.unique(pos_new_idx, return_counts = True))#, print(len(neg_new_idx))
     
-    sel_pos = np.concatenate([np.random.choice(sel_pos, size = len(sel_pos) - len(pos_new_idx), replace = False), np.array(pos_new_idx)])
-    sel_neg = np.concatenate([np.random.choice(sel_neg, size = len(sel_neg) - len(neg_new_idx), replace = False), np.array(neg_new_idx)])
+    # Budget-neutral swap: drop as many existing picks as we add. If a sparse
+    # bin contributes MORE new indices than the class currently holds,
+    # len(sel) - len(new) goes NEGATIVE and np.random.choice raised
+    # ValueError('Negative dimensions are not allowed'). This is reachable at
+    # small n_cal with low p_train, i.e. exactly when reducing n_cal for speed.
+    def _swap(sel, new):
+        sel = np.asarray(sel, dtype=np.int64)
+        new = np.asarray(new, dtype=np.int64)
+        if new.size == 0:
+            return sel
+        keep_n = sel.size - new.size
+        if keep_n <= 0:
+            # Cannot stay budget-neutral; keep the class size fixed by taking
+            # as many of the new indices as will fit.
+            return new[:sel.size] if sel.size else new
+        kept = np.random.choice(sel, size=keep_n, replace=False)
+        return np.concatenate([kept, new])
+
+    sel_pos = _swap(sel_pos, pos_new_idx)
+    sel_neg = _swap(sel_neg, neg_new_idx)
 
     return np.concatenate([sel_pos, sel_neg])
 

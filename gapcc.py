@@ -17,7 +17,11 @@ from numba import jit
 logging.getLogger().setLevel(logging.INFO)
 
 def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bin_floor = 10):
-    bin_assign_full = np.searchsorted(bins, Y_probs[:,1]) - 1
+    # side='right' to match adjust_probabilities. With the default ('left'),
+    # a score lying exactly on a bin edge is assigned to a DIFFERENT bin here
+    # than at adjustment time, and a score equal to bins[0] maps to index -1.
+    # XGBoost emits repeated identical probabilities, so such ties do occur.
+    bin_assign_full = np.searchsorted(bins, Y_probs[:,1], side = 'right') - 1
 
     n_bins = len(bins) - 1 
     idx = np.concatenate([sel_pos, sel_neg])
@@ -25,7 +29,8 @@ def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bi
     Y_use = Y[idx]
     Y_probs_use = Y_probs[idx, 1]
     
-    bin_assign = np.searchsorted(bins, Y_probs_use) - 1
+    bin_assign = np.searchsorted(bins, Y_probs_use, side = 'right') - 1
+    bin_assign = np.clip(bin_assign, 0, n_bins - 1)
 
     bad_bins = [b for b in range(n_bins) if (bin_assign == b).sum() == 0]
 
@@ -47,12 +52,21 @@ def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bi
         bin_idx = np.where(bin_mask == True)[0]
         #print(len_bin)
 
-        if 2*bin_floor >= len_bin:
-            high = len(bin)
+        # `len(bin)` called len() on Python's BUILT-IN `bin` function, which
+        # raised TypeError on exactly the sparse bins this branch exists to
+        # handle. `high` must also be an int and strictly greater than `low`,
+        # or np.random.randint raises ValueError('low >= high').
+        if 2 * bin_floor >= len_bin:
+            high = int(len_bin)
         else:
-            high = int(len_bin)/2
-            
-        n_resample = np.random.randint(bin_floor, high = high)
+            high = int(len_bin // 2)
+
+        low = int(min(bin_floor, max(1, high - 1)))
+        if high <= low:
+            n_resample = max(1, min(int(len_bin), low))
+        else:
+            n_resample = int(np.random.randint(low, high))
+        n_resample = int(min(n_resample, len_bin))
 
         #print(n_resample)
         bin_sample = np.random.choice(bin_idx, size = n_resample, replace = False)
@@ -86,16 +100,26 @@ def generate_data(dist1, dist0, N = 10_000, alpha = .5, train_test = True, test_
     else:
         return (X,Y)
 
-def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = False):
+def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = False, eps = 1e-12):
+    """Apply per-bin GAPCC corrections to new-data probabilities.
 
+    `Y` is OPTIONAL and is used only for diagnostic printing when available
+    (e.g. benchmarking against held-out truth). It never enters the
+    arithmetic: the production path is Y=None, where the new data is
+    unlabelled. That is the case GAPCC exists to serve.
+    """
     alpha_out, (tpr_s, fpr_s) = alpha_out
 
     bins = np.array([x for x in alpha_out.keys()])
     bin_idx = np.searchsorted(bins, Y_probs[:,1], side = 'right') - 1
+    # A score below bins[0] would otherwise index bin -1 and be silently
+    # adjusted with the TOP bin's confusion matrix.
+    bin_idx = np.clip(bin_idx, 0, len(bins) - 1)
     adjusted_probs = np.zeros_like(Y_probs)
-    
-    pos_idx = np.where(Y == 1)[0]
-    neg_idx = np.where(Y == 0)[0]
+
+    # NOTE: pos_idx/neg_idx were computed here from Y and never used. With the
+    # default Y=None, `None == 1` is the Python scalar False and np.where(False)
+    # raises on numpy >= 1.25, so every production call crashed. Removed.
 
     alpha_global = (Y_probs[:,1].mean() - fpr_s)/(tpr_s - fpr_s)
 
@@ -105,6 +129,12 @@ def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = False):
         N_bin = idx.sum()
 
         Y_probs_bin = Y_probs[idx,:]
+
+        # An empty bin has no samples to adjust; .mean() of an empty slice is
+        # NaN and the B matrix below is singular. Skip it.
+        if N_bin == 0:
+            continue
+
         Z_bin = Y_probs_bin[:,1].mean()
         alpha_new, oor = interp(alpha_global)
         lam = cm_true[1,1]
@@ -121,15 +151,29 @@ def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = False):
         N_p1 = Z_bin * N_bin
         #print(alpha_new, Z_bin)
 
-        
+        # B = diag(N_bin/(N_bin - N_p1), N_bin/N_p1) is singular when a bin's
+        # probability mass is all-zero (N_p1 == 0) or all-one (N_p1 == N_bin).
+        # Pass such bins through unadjusted: no local information exists to
+        # correct with, so the raw probabilities are the honest answer.
+        if (not np.isfinite(N_p1)) or N_p1 < eps or (N_bin - N_p1) < eps \
+                or not np.isfinite(alpha_new):
+            adjusted_probs[idx,0] = Y_probs_bin[:,1]
+            adjusted_probs[idx,1] = Y_probs_bin[:,1]
+            print('bin %d: degenerate probability mass -> passed through '
+                  'unadjusted' % b)
+            print(' ')
+            continue
+
         A = np.diag([1 - alpha_new, alpha_new])
         B = np.diag([ N_bin / (N_bin - N_p1), N_bin / N_p1])
         M = A @ cm_true @ B
 
         #N0, N1 = 1 / M.sum(axis=0)
         if norm:
-            norm_ = 1 / M.sum(axis=0)
-            M = M * norm_[None, :]
+            col_sums = M.sum(axis=0)
+            # A zero column sum would make 1/col_sums infinite.
+            col_sums = np.where(np.abs(col_sums) < eps, 1.0, col_sums)
+            M = M / col_sums[None, :]
 
         #alpha_adj = alpha_new / (N1 * lam + N0 * (1 - lam))
 
@@ -148,9 +192,10 @@ def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = False):
         #print("M_final:", M_final)
         #print("M_final column sums:", M_final.sum(axis=0))
 
-        # pick 5 actual sample points from this bin
-        sample_idx = np.arange(5)
-        p_i = Y_probs_bin[sample_idx, 1]   # raw P(Y=1) for these 5 samples
+        # pick up to 5 actual sample points from this bin
+        # np.arange(5) raised IndexError on any bin holding < 5 samples.
+        sample_idx = np.arange(min(5, N_bin))
+        p_i = Y_probs_bin[sample_idx, 1]   # raw P(Y=1) for these samples
         #print("raw p_i:", p_i)
 
         # hand-compute Q_i using the ascending-index convention:
@@ -179,8 +224,11 @@ def _estimate_imbalance_per_bin(Y_probs_full, Y, bins, pos_idx, neg_idx, alpha, 
     Y = np.asarray(Y)
 
     n_pos, n_neg = len(pos_idx), len(neg_idx)
+    n_bins = len(bins) - 1
 
-    outs = np.zeros((n_runs,len(bins)-1,2))
+    # NaN-filled, not zero-filled: a bin unrepresented in a given run must not
+    # contribute a spurious 0.0 to the mean below.
+    outs = np.full((n_runs, n_bins, 2), np.nan)
 
     if n_pos <= n_neg:
         n_draw_pos = int(alpha * n_pos)
@@ -190,6 +238,11 @@ def _estimate_imbalance_per_bin(Y_probs_full, Y, bins, pos_idx, neg_idx, alpha, 
         n_draw_pos = int(alpha * n_neg)
     #print(f'alpha : {alpha}, N_pos: {n_draw_pos}, N_neg: {n_draw_neg}')
 
+    # At extreme alpha one of these rounds to 0, making np.random.choice draw
+    # nothing and the local prevalence undefined.
+    n_draw_pos = int(np.clip(n_draw_pos, 1, n_pos))
+    n_draw_neg = int(np.clip(n_draw_neg, 1, n_neg))
+
     for k in range(n_runs):
 
         sel_pos = np.random.choice(pos_idx, size=n_draw_pos, replace=False)
@@ -197,24 +250,56 @@ def _estimate_imbalance_per_bin(Y_probs_full, Y, bins, pos_idx, neg_idx, alpha, 
 
         idx = reasmple_empty_bins(bins, Y, Y_probs_full, sel_pos, sel_neg, pos_idx, neg_idx, bin_floor = 10)
 
+        if idx is None or len(idx) == 0:
+            # Defensive: never let a None reach the indexing below.
+            idx = np.concatenate([sel_pos, sel_neg]).astype(np.int64)
+
         Y_sub = Y[idx]
         Y_probs = Y_probs_full[idx]        # <-- reuse, no model call here
 
-        bin_assign = np.searchsorted(bins, Y_probs[:,1]) - 1
-        for b in range(len(bins[:-1])):
+        bin_assign = np.searchsorted(bins, Y_probs[:,1], side = 'right') - 1
+        bin_assign = np.clip(bin_assign, 0, n_bins - 1)
+        for b in range(n_bins):
             #print(k,b)
             idx_bin = (bin_assign == b)
-            cnts = Y_sub[idx_bin].sum()
- 
-            alpha_bin = cnts/idx_bin.sum()
+            n_b = int(idx_bin.sum())
 
+            # cnts/idx_bin.sum() was 0/0 -> NaN for an unrepresented bin, and
+            # that NaN propagated through outs.mean() into the interpolator,
+            # silently poisoning every later alpha lookup for this bin.
+            if n_b == 0:
+                continue
+
+            alpha_bin = Y_sub[idx_bin].sum() / n_b
             Z_bin = Y_probs[idx_bin,1].mean()
 
             outs[k, b, :] = [Z_bin,
                         alpha_bin
                         ]
 
-    return outs.mean(axis = 0)
+    # nanmean: a bin missing from SOME runs still gets an estimate from the
+    # runs where it was present.
+    with np.errstate(invalid='ignore'):
+        result = np.nanmean(outs, axis=0)
+
+    # A bin missing from EVERY run has no information from subsampling. Use
+    # its own full-calibration-set values so the interpolator receives a
+    # finite number rather than NaN.
+    if not np.isfinite(result).all():
+        full_assign = np.searchsorted(bins, Y_probs_full[:,1], side = 'right') - 1
+        full_assign = np.clip(full_assign, 0, n_bins - 1)
+        for b in range(n_bins):
+            if np.isfinite(result[b]).all():
+                continue
+            m = (full_assign == b)
+            if m.sum() > 0:
+                result[b, 0] = Y_probs_full[m, 1].mean()
+                result[b, 1] = Y[m].mean()
+            else:
+                result[b, 0] = (bins[b] + bins[b + 1]) / 2.0
+                result[b, 1] = float(Y.mean())
+
+    return result
 
 
 
@@ -404,10 +489,14 @@ def _threshold_recursion(Y, Y_probs, lower=.05, upper=.94, n_times=100,
     Y_low, Y_probs_low = Y[indx_low], Y_probs[indx_low,:]
     Y_high, Y_probs_high = Y[indx_high], Y_probs[indx_high,:]
 
-    llr = split_and_return_ll(Y, Y_probs, t_star)
+    # This call was duplicated verbatim; the first result was discarded.
     llr = split_and_return_ll(Y, Y_probs, t_star)
     if np.isnan(llr):
         print("NaN in llr! t_star:", t_star, "len(Y):", len(Y), "Y.sum():", Y.sum())
+        # Previously fell through and compared NaN against the null quantile.
+        # NaN <= thresh is False, so the split was ACCEPTED on a failed
+        # statistic. Reject instead.
+        return []
 
     null_dist = binomial_null_model(Y, Y_probs, n_times = n_times, M = N_perm, lower = lower, upper = upper)
     # null_per = mi_null_model(Y, Y_probs, M = N_perm, k = k_mi)

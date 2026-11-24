@@ -1,304 +1,304 @@
-import numpy as np
-import polars as pl
-import scipy.interpolate as interp
-import multiprocessing as mp
-from sklearn.linear_model import LinearRegression, LogisticRegression
-from sklearn.neural_network import MLPClassifier
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import confusion_matrix
-from scipy import stats
-import xgboost as xgb
-import argparse
-import os
-import logging
-import matplotlib.pyplot as plt
-from time import time
+import numpy as np 
 from numba import jit
-logging.getLogger().setLevel(logging.INFO)
 
-def reasmple_empty_bins(bins, Y, Y_probs, sel_pos, sel_neg, pos_idx, neg_idx, bin_floor = 10):
-    bin_assign_full = np.searchsorted(bins, Y_probs[:,1]) - 1
-
-    n_bins = len(bins) - 1 
-    idx = np.concatenate([sel_pos, sel_neg])
-
-    Y_use = Y[idx]
-    Y_probs_use = Y_probs[idx, 1]
-    
-    bin_assign = np.searchsorted(bins, Y_probs_use) - 1
-
-    bad_bins = [b for b in range(n_bins) if (bin_assign == b).sum() == 0]
-
-    
-
-    if len(bad_bins) == 0:
-        return np.concatenate([sel_pos, sel_neg])
-    else: 
-        print('Empty bins: ',  bad_bins)
-
-    bad_bin_idx = [(bin_assign_full == b) for b in bad_bins]
-    
-    pos_new_idx = []
-    neg_new_idx = []
-
-    for bin_mask in bad_bin_idx:
-        len_bin = bin_mask.sum()
-
-        bin_idx = np.where(bin_mask == True)[0]
-        #print(len_bin)
-
-        if 2*bin_floor >= len_bin:
-            high = len(bin)
-        else:
-            high = int(len_bin)/2
-            
-        n_resample = np.random.randint(bin_floor, high = high)
-
-        #print(n_resample)
-        bin_sample = np.random.choice(bin_idx, size = n_resample, replace = False)
-        #print(bin_sample)
-
-        pos_new_idx.extend([b for b in bin_sample if b in pos_idx])
-        neg_new_idx.extend([b for b in bin_sample if b in neg_idx])
-    #print(np.unique(pos_new_idx, return_counts = True))#, print(len(neg_new_idx))
-    
-    sel_pos = np.concatenate([np.random.choice(sel_pos, size = len(sel_pos) - len(pos_new_idx), replace = False), np.array(pos_new_idx)])
-    sel_neg = np.concatenate([np.random.choice(sel_neg, size = len(sel_neg) - len(neg_new_idx), replace = False), np.array(neg_new_idx)])
-
-    return np.concatenate([sel_pos, sel_neg])
+from scipy.optimize import brentq
+from scipy.special import expit, logit
+from sklearn.model_selection import train_test_split
+from scipy.stats import norm, nbinom
 
 
+def _lg(s, eps=1e-9): return logit(np.clip(s, eps, 1 - eps))
+
+
+def _as_masks(masks, N):
+    """Accepts: a list of boolean arrays, a 2-D boolean array (one row per subset), a single 1-D boolean or 0/1 array, or index arrays."""
+    if isinstance(masks, np.ndarray) and masks.ndim == 1: masks = [masks]           # a single subset
+    out = []
+    for j, m in enumerate(masks):
+        m = np.asarray(m)
+        if m.dtype == bool:
+            if m.shape != (N,): raise ValueError(f"subset {j}: a boolean mask must have length len(z) = {N}, got shape {m.shape}")
+        elif np.issubdtype(m.dtype, np.number) and m.ndim == 1 and m.shape == (N,) and set(np.unique(m)) <= {0, 1}: m = m.astype(bool)     # 0/1 mask, e.g. np.ones_like(z)
+        elif np.issubdtype(m.dtype, np.integer) and m.ndim == 1 and m.size > 0 and m.min() >= 0 and m.max() < N:                           # an array of row indices
+            b = np.zeros(N, bool); b[m] = True; m = b
+        else: raise ValueError(f"subset {j}: expected a boolean mask of length {N}, a 0/1 array of length {N}, or an integer index array; got dtype {m.dtype}, shape {m.shape}")
+        out.append(m)
+    return out
+
+
+def subset_intervals(out, z, masks, anchor=True, level=0.95):
+    """out: build_gapcc output (alpha_dict, (p1, p0)).  z: deployment score vector P(Y=1).  masks: list of boolean arrays over z (the subsets).
+       Returns a dict: T (estimated counts), lo, hi (negative-binomial interval, normal if the variance is below the mean), and the variance
+       pieces aleatory / calibration / deployment-alpha.  Conditions on the bins and thresholds in `out`; covers calibration noise, the noise of
+       the global estimate on the deployment set, and label noise, but not bias (for example a classifier that is miscalibrated inside a covariate subgroup)."""
+    alpha_dict, (p1, p0) = out; z = np.asarray(z, float); N = len(z); masks = _as_masks(masks, N)
+    lows = np.array(list(alpha_dict.keys())); thr = np.array([alpha_dict[l][0] for l in lows]); K = len(lows); K2 = 2 * K
+    kbin = lambda p: np.clip(np.searchsorted(lows, p, side='right') - 1, 0, K - 1)
+    a_hat, pi_star = apccv(z, p1, p0); d = logit(pi_star) - logit(len(p1) / (len(p1) + len(p0)))               # APCCv prior and its logit shift
+    pc = np.concatenate([p1, p0]); yc = np.concatenate([np.ones(len(p1)), np.zeros(len(p0))]); kc = kbin(pc); cc = 2 * kc + (pc >= thr[kc])
+    hc = expit(_lg(pc) + d); summ = []
+    for cls in (1, 0):                                                   # per-class means of [cell indicators, h] and their covariance
+        m = yc == cls; V = np.zeros((m.sum(), K2 + 1)); V[np.arange(m.sum()), cc[m]] = 1.0; V[:, K2] = hc[m]
+        summ.append((V.mean(0), np.cov(V, rowvar=False) / m.sum()))
+    kd = kbin(z); s = np.zeros(N)
+    for k in range(K):
+        m = kd == k
+        if m.any(): s[m] = shift_membership(z[m], int((z[m] >= thr[k]).sum()))
+    hd = expit(_lg(z) + d); zbar, var_z = hd.mean(), hd.var(ddof=1) / N
+    def Qfun(phi):
+        m1, m0, zb = phi[:K2 + 1], phi[K2 + 1:2 * K2 + 2], phi[-1]; r1, e1, r0, e0 = m1[:K2], m1[K2], m0[:K2], m0[K2]
+        a = float(np.clip((zb - e0) / (e1 - e0), 0.0, 1.0)); den = a * r1 + (1 - a) * r0; q = np.divide(a * r1, den, out=np.zeros(K2), where=den > 0)
+        Q = q[2 * kd] * (1 - s) + q[2 * kd + 1] * s
+        return rescale_to_total(Q, N * a) if anchor else Q
+    phi = np.concatenate([summ[0][0], summ[1][0], [zbar]]); P = len(phi); Q = Qfun(phi); f = lambda ph: (lambda Qv: np.array([Qv[m].sum() for m in masks]))(Qfun(ph))
+    nonneg = np.zeros(P, bool); nonneg[:K2] = True; nonneg[K2 + 1:2 * K2 + 1] = True; J = np.zeros((len(masks), P))
+    for j in range(P):                                                    # numerical Jacobian (central; one-sided at zero cell masses)
+        step = max(1e-7, 1e-6 * abs(phi[j])); up, dn = phi.copy(), phi.copy(); up[j] += step; dn[j] -= step
+        if nonneg[j]: dn[j] = max(dn[j], 0.0)
+        J[:, j] = (f(up) - f(dn)) / (up[j] - dn[j])
+    Sig = np.zeros((P - 1, P - 1)); Sig[:K2 + 1, :K2 + 1] = summ[0][1]; Sig[K2 + 1:, K2 + 1:] = summ[1][1]
+    V_cal = np.einsum('ij,jk,ik->i', J[:, :-1], Sig, J[:, :-1]); V_dep = J[:, -1] ** 2 * var_z
+    V_alea = np.array([(Q[m] * (1 - Q[m])).sum() for m in masks]); T = np.array([Q[m].sum() for m in masks]); V = V_alea + V_cal + V_dep
+    zc = norm.ppf(0.5 + level / 2); lo, hi = T - zc * np.sqrt(V), T + zc * np.sqrt(V)
+    ok = V > T * 1.0001; r = T[ok] ** 2 / (V[ok] - T[ok]); p = r / (r + T[ok])
+    lo[ok] = nbinom.ppf(0.5 - level / 2, r, p); hi[ok] = nbinom.ppf(0.5 + level / 2, r, p); lo = np.maximum(lo, 0)
+    return dict(T=T, lo=lo, hi=hi, sd=np.sqrt(V), V_alea=V_alea, V_cal=V_cal, V_dep=V_dep, alpha=a_hat, Q=Q)
+
+
+def rescale_to_total(Q, target, eps=1e-12):
+    """Shift Q on the logit scale so sum(Q) = target. Keeps ordering and (0,1)."""
+    Q = np.clip(Q, eps, 1 - eps)
+    target = float(np.clip(target, eps * len(Q), (1 - eps) * len(Q)))
+    L = logit(Q)
+    d = brentq(lambda d: expit(L + d).sum() - target, -50, 50)
+    return expit(L + d)
+
+
+def shift_membership(p, n1, eps=1e-12):
+    """s_i = expit(logit(p_i) + delta) with sum(s_i) = n1."""
+    n1 = float(np.clip(n1, eps * len(p), (1 - eps) * len(p)))
+    L = logit(np.clip(p, eps, 1 - eps))
+    d = brentq(lambda d: expit(L + d).sum() - n1, -60, 60)
+    return expit(L + d)
 
 def generate_data(dist1, dist0, N = 10_000, alpha = .5, train_test = True, test_size = .25, seed = None):
-                  
-    X1 = dist1.rvs(size = int(alpha*N))
-    X0 = dist0.rvs(size = int((1-alpha)*N))
+
+    rng = np.random.default_rng(seed)    # CHANGED: one generator for both classes (a shared integer seed coupled the two samples)
+    X1 = dist1.rvs(size = int(alpha*N), random_state = rng)
+    X0 = dist0.rvs(size = int((1-alpha)*N), random_state = rng)
 
     Y1 = [1 for i in range(int(alpha*N))]
     Y0 = [0 for i in range(int((1-alpha)*N))]
 
     X = np.concatenate([X1,X0], axis = 0)
     Y = np.concatenate([Y1,Y0])
-     
+
     if train_test == True:
         X_train, X_test, Y_train, Y_test = train_test_split(X,Y,test_size=test_size, random_state=seed)
         return (X_train, Y_train), (X_test, Y_test)
     else:
         return (X,Y)
 
-def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = False):
+def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = True, verbose = True, global_est = 'apccv', anchor = True, return_CI = True):    # CHANGED: anchor, return_alpha
 
-    alpha_out, (tpr_s, fpr_s) = alpha_out
+    alpha_out, (p1, p0) = alpha_out
 
     bins = np.array([x for x in alpha_out.keys()])
     bin_idx = np.searchsorted(bins, Y_probs[:,1], side = 'right') - 1
     adjusted_probs = np.zeros_like(Y_probs)
-    
-    pos_idx = np.where(Y == 1)[0]
-    neg_idx = np.where(Y == 0)[0]
 
-    alpha_global = (Y_probs[:,1].mean() - fpr_s)/(tpr_s - fpr_s)
+    if global_est == 'apccv':
+        alpha_global, pi_star = apccv(Y_probs[:,1], p1, p0)
+    else:
+        alpha_global = (Y_probs[:,1].mean() - p0.mean())/(p1.mean() - p0.mean())
 
     for b in range(len(bins)):
         thresh, cm_true, interp = alpha_out[bins[b]]
         idx = (bin_idx == b)
         N_bin = idx.sum()
+        if N_bin == 0:    # CHANGED: skip bins with no deployment points
+            continue
 
         Y_probs_bin = Y_probs[idx,:]
         Z_bin = Y_probs_bin[:,1].mean()
         alpha_new, oor = interp(alpha_global)
-        lam = cm_true[1,1]
 
         if Y is not None:
             N_pos = Y[idx].sum()
-            
 
-        print('bin :', b), print('Bin size : ',N_bin)
-        print('alpha_local :',alpha_new), print('alpha global:', alpha_global), print('OOR : ', oor)
-        #print('TPR : ', tpr), print('FPR : ', fpr), print('lambda : ', lam)
-        print(' ')
+        if verbose: 
+            print(' ')
+            print('bin :', b), print('Bin size : ',N_bin)
+            print('alpha_local :',alpha_new), print('alpha global:', alpha_global), print('OOR : ', oor)
+            print(' ')
 
         N_p1 = Z_bin * N_bin
-        #print(alpha_new, Z_bin)
 
-        
         A = np.diag([1 - alpha_new, alpha_new])
         B = np.diag([ N_bin / (N_bin - N_p1), N_bin / N_p1])
         M = A @ cm_true @ B
 
-        #N0, N1 = 1 / M.sum(axis=0)
         if norm:
-            norm_ = 1 / M.sum(axis=0)
-            M = M * norm_[None, :]
-
-        #alpha_adj = alpha_new / (N1 * lam + N0 * (1 - lam))
-
-        # Step 4: REBUILD the matrix using alpha_adj (not alpha_apcc) as the final alpha^new
-        # A_final = np.diag([1 - alpha_adj, alpha_adj])
-        # M_final = A_final @ cm_true @ B          # B stays the same — it only depends on N_bin, N_p1, not on alpha
-        # norm_final = 1 / M_final.sum(axis=0)
-        # M_final = M_final * norm_final[None, :]
+            norm_ =  M.sum(axis=0)
+            if (norm_[0] == 0):
+                M = M/(np.array([1, norm_[1]])[None,:])
+            elif (norm_[1] == 0):
+                M = M/(np.array([norm_[0], 1])[None,:])
+            else:
+                M = M/norm_[None,:]
 
         Q = M @ Y_probs_bin.T
 
+        p_bin = Y_probs_bin[:, 1]
+        nh1 = int((p_bin >= thresh).sum())
+
+        s = shift_membership(p_bin, nh1)
+
+        adjusted_probs[idx, 1] = M[1, 0] * (1 - s) + M[1, 1] * s                        # logit-shift fallback
+
         adjusted_probs[idx,0] = Y_probs_bin[:,1]
-        adjusted_probs[idx,1] = Q[1,:]
+
+        if verbose:
+            print("Estimate counts in bin:", Q[1,:].sum())
+            if Y is not None:
+                print("TRUE known count for this bin set:", N_pos)
+            print(' ')
+            print(' ')
+
+    
+    z = Y_probs[:,1]
+    
+    if return_CI:
+        z = Y_probs[:, 1]
+        out_dict = subset_intervals((alpha_out, (p1, p0)), z, [np.ones(len(z), bool)], anchor=anchor, level=0.95)
+
+    if anchor:
+        adjusted_probs[:, 1] = rescale_to_total(adjusted_probs[:, 1], len(Y_probs) * alpha_global)
+
+    if return_CI:
+        return adjusted_probs, (out_dict['T'][0], out_dict['lo'][0], out_dict['hi'][0])
+    return adjusted_probs
 
 
-        #print("M_final:", M_final)
-        #print("M_final column sums:", M_final.sum(axis=0))
 
-        # pick 5 actual sample points from this bin
-        sample_idx = np.arange(5)
-        p_i = Y_probs_bin[sample_idx, 1]   # raw P(Y=1) for these 5 samples
-        #print("raw p_i:", p_i)
+def closed_form_interp(Y, Y_probs, bins):
+    Y = np.asarray(Y); p = np.asarray(Y_probs)[:, 1]
+    K = len(bins) - 1
+    b = np.clip(np.searchsorted(bins, p, side='right') - 1, 0, K - 1)    # right-open bins, same as adjust_probabilities
+    pi1 = np.bincount(b[Y == 1], minlength=K) / (Y == 1).sum()           # fraction of calibration positives in bin k
+    pi0 = np.bincount(b[Y == 0], minlength=K) / (Y == 0).sum()           # fraction of calibration negatives in bin k
+    out = {}
+    for k in range(K):
+        def f(alpha, k=k):
+            raw = np.asarray(alpha, dtype=float)
+            a = np.clip(raw, 0.0, 1.0)
+            D = a * pi1[k] + (1 - a) * pi0[k]
+            val = np.divide(a * pi1[k], D, out=np.zeros_like(D, dtype=float), where=D > 0)
+            return val, (raw != a)
+        out[bins[k]] = f
+    return out
 
-        # hand-compute Q_i using the ascending-index convention:
-        # Q_i = M_final[1,1]*p_i + M_final[1,0]*(1-p_i)
-        #Q_i_manual = M_final[1,1]*p_i + M_final[1,0]*(1-p_i)
-        #print("manually computed Q_i:", Q_i_manual)
-
-        # compare against what the actual code produces for these same 5 samples
-        #print("code's Q for these samples:", Q[1, sample_idx])  # or however Q is indexed in your actual code
-
-        # finally, the aggregate check against ground truth
-        #print("M:", M)
-        print("Estimate counts in bin:", Q[1,:].sum())
-        if Y is not None:
-            print("TRUE known count for this bin set:", N_pos)
-          # you have this, it's synthetic data
-        #print("N_bin:", N_bin)
-        print(' ')
-        print(' ')
+def bin0_subedges(p_bin, y_bin, m=2, n_sub=4, min_zero_frac=0.25):
+    pos = np.sort(p_bin[y_bin == 1])
+    if len(pos) <= m + n_sub:
+        return np.array([])
+    T = pos[m]                                            # at most m positives strictly below T
+    if (p_bin < T).mean() < min_zero_frac:                # no meaningful positive-free region: leave bin alone
+        return np.array([])
+    inner = np.quantile(pos[m:], np.linspace(0, 1, n_sub + 1)[1:-1])
+    return np.unique(np.concatenate([[T], inner]))
 
 
-    return adjusted_probs 
-
-
-def _estimate_imbalance_per_bin(Y_probs_full, Y, bins, pos_idx, neg_idx, alpha, n_runs=50):
-    Y = np.asarray(Y)
-
-    n_pos, n_neg = len(pos_idx), len(neg_idx)
-
-    outs = np.zeros((n_runs,len(bins)-1,2))
-
-    if n_pos <= n_neg:
-        n_draw_pos = int(alpha * n_pos)
-        n_draw_neg = int((1 - alpha) * n_pos)
+def bin_end_subedges(p_bin, y_bin, end='top', m=2, n_sub=4, min_pure_frac=0.0):
+    """Mirror of bin0_subedges. end='bottom': minority = positives, pure region below the (m+1)-th lowest positive.
+       end='top': minority = negatives, pure region above the (m+1)-th highest negative.
+       Sub-bin edges are quantiles of the minority class's calibration scores (equal minority mass per sub-bin)."""
+    p_bin, y_bin = np.asarray(p_bin), np.asarray(y_bin)
+    if end == 'bottom':
+        s = np.sort(p_bin[y_bin == 1])
+        if len(s) <= m + n_sub: return np.array([])
+        T = s[m]
+        inner = np.quantile(s[m:], np.linspace(0, 1, n_sub + 1)[1:-1])
+        if (p_bin < T).mean() < min_pure_frac: return np.unique(inner)
     else:
-        n_draw_neg = int((1 - alpha) * n_neg)
-        n_draw_pos = int(alpha * n_neg)
-    #print(f'alpha : {alpha}, N_pos: {n_draw_pos}, N_neg: {n_draw_neg}')
-
-    for k in range(n_runs):
-
-        sel_pos = np.random.choice(pos_idx, size=n_draw_pos, replace=False)
-        sel_neg = np.random.choice(neg_idx, size=n_draw_neg, replace=False)
-
-        idx = reasmple_empty_bins(bins, Y, Y_probs_full, sel_pos, sel_neg, pos_idx, neg_idx, bin_floor = 10)
-
-        Y_sub = Y[idx]
-        Y_probs = Y_probs_full[idx]        # <-- reuse, no model call here
-
-        bin_assign = np.searchsorted(bins, Y_probs[:,1]) - 1
-        for b in range(len(bins[:-1])):
-            #print(k,b)
-            idx_bin = (bin_assign == b)
-            cnts = Y_sub[idx_bin].sum()
- 
-            alpha_bin = cnts/idx_bin.sum()
-
-            Z_bin = Y_probs[idx_bin,1].mean()
-
-            outs[k, b, :] = [Z_bin,
-                        alpha_bin
-                        ]
-
-    return outs.mean(axis = 0)
-
+        s = np.sort(p_bin[y_bin == 0])
+        if len(s) <= m + n_sub: return np.array([])
+        T = np.nextafter(s[-(m + 1)], np.inf)                   # at most m negatives at or above T
+        inner = np.quantile(s[:len(s) - m], np.linspace(0, 1, n_sub + 1)[1:-1])
+        if (p_bin >= T).mean() < min_pure_frac: return np.unique(inner)
+    return np.unique(np.concatenate([inner, [T]]))
 
 
 def build_gapcc(Y, Y_probs,
                 lower_recur=.05, upper_recur=.94, n_times=100, N_rec=30, depth=0, min_bin_size=50, # params for threshold recursion
                 lower_alpha=.05, upper_alpha=.95, n_alpha=1000, n_cpus=2, # params for estimate alpha
-                n_runs = 50, N_perm = 500
+                n_runs = 50, N_perm = 500, top_subbins=True, rec=None, split_bins = True, alpha=.05, rec_log=None
                 ):
     print('Generating thresholds...')
     print('NOTE: this may take a minute')
     print(' ')
-    bins, t_stars = threshold_recursion(Y, Y_probs, lower=lower_recur, upper=upper_recur, n_times=100, N_rec=N_rec, depth=depth, min_bin_size=min_bin_size, N_perm = N_perm)
-    #print(len(bins), bins)
+
+    if rec is None:
+        bins, t_stars = threshold_recursion(Y, Y_probs, lower=lower_recur, upper=upper_recur, n_times=100, N_rec=N_rec,
+                                    depth=depth, min_bin_size=min_bin_size, N_perm=N_perm, alpha=alpha, log=rec_log)
+    else: 
+        bins, t_stars = rec 
+
+    bins0 = np.array(bins)    # CHANGED: original bins, used below for the end sub-bin regions
+    if not split_bins:
+        bins = np.concat([bins, t_stars])
+        bins.sort()
     print('Generating class imbalance curves...')
     print('NOTE: this also may take a minute')
 
-    #alpha_out = np.zeros(shape = (len(t_stars), n_alpha, 3))
+    print(bins)
+    p = Y_probs[:, 1]
+
+    top_lo = bins0[-2]                                   # CHANGED: from the original bins; lower edge of the top bin, taken BEFORE any sub-edges are added
+    idx0 = (p >= bins0[0]) & (p < bins0[1])
+    idx_top = p >= top_lo
+
+    new_edges = [bin0_subedges(p[idx0], Y[idx0])]
+    if top_subbins:
+        new_edges.append(bin_end_subedges(p[idx_top], Y[idx_top], end='top'))
+
+    bins = np.sort(np.unique(np.concatenate([bins] + new_edges)))              # unique: no zero-width bins
+
+    out = closed_form_interp(Y, Y_probs, bins)
+
     alpha_out = {}
-    out, (tpr_s, fpr_s) = estimate_alpha_bins(Y, Y_probs, bins, lower=lower_alpha, upper=upper_alpha, n_alpha=n_alpha, n_runs=n_runs, n_cpus=n_cpus)
     for i, upper in enumerate(bins[1:]):
-        #print(Y.shape, Y_probs.shape)
-        t = t_stars[i]
         lower = bins[i]
         indx = (Y_probs[:,1] >= lower)*( Y_probs[:,1] < upper)
-        #print(indx.shape)
         Y_use = Y[indx]
         Y_probs_use = Y_probs[indx,:]
 
+        t = tune_threshold(Y_use, Y_probs_use, lower=Y_probs_use.min(), upper=Y_probs_use.max(), n=n_times)
+
         interp = out[lower]
-        
+
         _, cm_true, __ = confusion_matrix_jit(Y_use, Y_probs_use, thresh = t)
 
         alpha_out[lower] = (t, cm_true, interp)
 
-    
-    return alpha_out, (tpr_s, fpr_s)
+    return alpha_out, (p[Y==1], p[Y==0])
 
 
-def estimate_alpha_bins(Y, Y_probs_full, bins, lower=.01, upper=.99,
-                         n_alpha=1000, n_runs=50, n_cpus=2):
-    Y = np.asarray(Y)
-    Y_probs_full = np.asarray(Y_probs_full)
-
-    pos_idx = np.where(Y == 1)[0]
-    neg_idx = np.where(Y == 0)[0]
-    tpr_s = Y_probs_full[pos_idx,1].mean()
-    fpr_s = Y_probs_full[neg_idx,1].mean()
-
-    alpha_lst = np.linspace(lower, upper, n_alpha)
-
-    if n_cpus > 1:
-        inputs = [
-            (Y_probs_full, Y, bins, pos_idx, neg_idx, alpha, n_runs)
-            for alpha in alpha_lst
-        ]
-        with mp.Pool(n_cpus) as pool:
-            results = pool.starmap(_estimate_imbalance_per_bin, inputs)
-        Zs = np.array(results)  # shape (n_alpha, len(bins)-1, 2)
-    else:
-        Zs = np.zeros((n_alpha, len(bins) - 1, 2))
-        for i, alpha in enumerate(alpha_lst):
-            Zs[i, :, :] = _estimate_imbalance_per_bin(
-                Y_probs_full, Y, bins, pos_idx, neg_idx, alpha, n_runs=n_runs
-            )
-
-    out = {}
-    for i, b in enumerate(bins[:-1]):
-        Y_curve = Zs[:, i, 1]
-        interp = make_interp(alpha_lst, Y_curve)
-        out[b] = interp
-
-    return out, (tpr_s, fpr_s)
+PIS = np.arange(0.05, 0.96, 0.05)
 
 
-
-def interp_with_flag(x, xp, fp):
-    out_of_range = (x < xp.min()) | (x > xp.max())
-    result = np.interp(x, xp, fp)
-    return result, out_of_range
-
-def make_interp(Xx_sorted, Yy_sorted):
-    def interp(x):
-        return interp_with_flag(x, Xx_sorted, Yy_sorted)
-    return interp
+def apccv(z, x1, x0, pis=PIS, p_cal=None):
+    """APCCv (Tasche 2019, eq. A.10) on a logit-shifted score. z: deployment scores; x1, x0: calibration scores of positives / negatives.
+       Returns (alpha_hat clipped to [0,1], pi*)."""
+    eps = 1e-9; L = lambda s: logit(np.clip(s, eps, 1 - eps))
+    p_cal = len(x1) / (len(x1) + len(x0)) if p_cal is None else p_cal
+    Lz, L1, L0 = L(z), L(x1), L(x0); best, out = np.inf, (np.nan, np.nan)
+    for pi in pis:
+        d = logit(pi) - logit(p_cal); hz = expit(Lz + d); e1 = expit(L1 + d).mean(); e0 = expit(L0 + d).mean(); den = e1 - e0
+        if abs(den) < 1e-9: continue
+        crit = hz.var() / den ** 2
+        if crit < best: best, out = crit, (float(np.clip((hz.mean() - e0) / den, 0, 1)), float(pi))
+    return out
 
 
 @jit(nopython = True)
@@ -326,7 +326,7 @@ def confusion_matrix_jit(Y_real, Y_pred_probs, thresh = .5):
         cm_pred = cm/(np.array([col_sum[0], 1])[None,:])
     else:
         cm_pred = cm/col_sum[None,:]
-        
+
     return (cm, cm_true, cm_pred)  
 
 
@@ -341,13 +341,9 @@ def tune_threshold(Y, Y_probs, lower=.05, upper=.95, n=100):
 
     # cumulative positives from the left (predicted-negative side, p < t)
     cum_Y = np.zeros(N + 1)
-    cum_p = np.zeros(N + 1)
     cum_Y[1:] = np.cumsum(Y_sorted)
-    cum_p[1:] = np.cumsum(p_sorted)
 
     N_targ = cum_Y[N]
-    total_p = cum_p[N]
-    #print(total_p)
 
     best_diff = 1e18
     t_star = lower
@@ -356,7 +352,6 @@ def tune_threshold(Y, Y_probs, lower=.05, upper=.95, n=100):
         idx = np.searchsorted(p_sorted, t)
         # predicted-negative group: [0, idx), predicted-positive: [idx, N)
         K_pos_side = N_targ - cum_Y[idx]          # true positives among predicted-positive
-        p_sum_pos_side = total_p - cum_p[idx]     # sum of p among predicted-positive
         n_pos_side = N - idx
 
         n_neg_side = idx
@@ -369,86 +364,128 @@ def tune_threshold(Y, Y_probs, lower=.05, upper=.95, n=100):
         a_neg = K_neg_side / n_neg_side   # P(Yr=1 | Yp=0)
 
         est = a_pos * N_1 + a_neg * N_0  # rough eq.7-style estimate; adjust to match your exact eq.10 objective
-        
+
         diff = abs(N_targ - est)
         if diff < best_diff:
             best_diff = diff
             t_star = t
-        #print(t, t_star, diff)
 
     return t_star
 
 
-#@jit(nopython = True)
+def scan_split(y_sorted, distinct, min_bin_size, min_class_count):
+    """y_sorted: labels in score order. Returns (i, gain): split after the first i points, chosen to maximise the
+       likelihood gain among admissible splits (each side >= min_bin_size points and >= min_class_count of each class,
+       and the split must fall between distinct scores). (None, 0.0) if no admissible split exists."""
+    N = len(y_sorted); K = y_sorted.sum()
+    kL = np.cumsum(y_sorted)[:-1]; nL = np.arange(1, N); nR = N - nL; kR = K - kL
+    gain = _nll(K, N) - (_nll(kL, nL) + _nll(kR, nR))
+    ok = (distinct & (nL >= min_bin_size) & (nR >= min_bin_size)
+          & (np.minimum(kL, nL - kL) >= min_class_count) & (np.minimum(kR, nR - kR) >= min_class_count))
+    if not ok.any():
+        return None, 0.0
+    g = np.where(ok, gain, -np.inf); i = int(np.argmax(g))
+    return i + 1, float(g[i])
+
+
+def _admissible(Y, p, t, min_bin_size, min_class_count):
+    lo = p < t; nL, nR = int(lo.sum()), int((~lo).sum())
+    if nL < min_bin_size or nR < min_bin_size:
+        return False
+    kL, kR = Y[lo].sum(), Y[~lo].sum()
+    return min(kL, nL - kL) >= min_class_count and min(kR, nR - kR) >= min_class_count
+
+
+def _split_procedure(Y, P, order, ps, distinct, lower, upper, n_times, split_rule, edge_margin, min_bin_size, min_class_count):
+    """The full selection procedure; used for the observed labels AND for every simulated null labelling.
+       Returns (t, llr, how). t is None (llr = 0) when no admissible split exists."""
+    p = P[:, 1]
+    if split_rule in ('tuned', 'tuned_then_scan'):
+        t = tune_threshold(Y, P, lower=lower, upper=upper, n=n_times)
+        margin = edge_margin * (upper - lower)
+        at_edge = (t - lower) < margin or (upper - t) < margin
+        if (not at_edge) and _admissible(Y, p, t, min_bin_size, min_class_count):
+            return float(t), float(split_and_return_ll(Y, P, t)), 'tuned'
+        if split_rule == 'tuned':
+            return None, 0.0, 'none'
+    i, g = scan_split(Y[order], distinct, min_bin_size, min_class_count)
+    if i is None:
+        return None, 0.0, 'none'
+    return float(ps[i]), g, 'scan'
+
+
 def _threshold_recursion(Y, Y_probs, lower=.05, upper=.94, n_times=100,
-                         N_rec=10, depth=0, min_bin_size=50, alpha = .05, N_perm = 1_000, k_mi = 5):
-    #print(f"depth={depth}, N={len(Y)}, lower={lower:.3f}, upper={upper:.3f}")
-    # base case: stop if too few samples or too deep — replace/extend with FIC test
-    #print(depth)
-    if len(Y) < 2 * min_bin_size or depth >= N_rec:
+                         N_rec=60, depth=0, min_bin_size=50, alpha=.05, N_perm=1_000, k_mi=5, log=None,
+                         split_rule='tuned_then_scan', edge_margin=.05, min_class_count=20):
+    """split_rule: 'tuned' (old behaviour), 'tuned_then_scan' (tuned threshold, scan if it is at the edge or inadmissible),
+       or 'scan' (always the likelihood-maximising admissible split).
+       Every branch that cannot be split, or whose split is not significant, stops as 'LR test not significant';
+       when no admissible split exists the statistic is 0 and p = 1 (detail says which case)."""
+    def stop(outcome, **kw):
+        if log is not None:
+            log.append(dict(depth=depth, N=len(Y), lower=float(lower), upper=float(upper), outcome=outcome, **kw))
         return []
 
-    t_star = tune_threshold(Y, Y_probs, lower=lower, upper=upper, n=n_times)
+    if depth >= N_rec:
+        return stop('depth cap N_rec')
+    if len(Y) < 2 * min_bin_size:
+        return stop('LR test not significant', pval=1.0, detail='segment too small to test')
 
-    margin = 0.05 * (upper - lower)
-    if (t_star - lower) < margin or (upper - t_star) < margin:
-        return []
+    p = Y_probs[:, 1]
+    order = np.argsort(p, kind='stable'); ps = p[order]; distinct = ps[1:] > ps[:-1]
+    args = (Y_probs, order, ps, distinct, lower, upper, n_times, split_rule, edge_margin, min_bin_size, min_class_count)
+    t_star, llr, how = _split_procedure(Y, *args)
+    if t_star is None:
+        return stop('LR test not significant', pval=1.0, detail='no admissible split')
 
-    indx_low = (Y_probs[:,1] < t_star)
-    indx_high = ~indx_low
+    pr = Y.mean(); null = np.empty(N_perm)
+    for s in range(N_perm):
+        Ysim = np.random.binomial(1, pr, size=len(Y)).astype(Y.dtype)
+        null[s] = _split_procedure(Ysim, *args)[1]
+    pval = float((np.sum(null >= llr) + 1) / (N_perm + 1))
+    if pval > alpha:
+        return stop('LR test not significant', t_star=t_star, llr=float(llr), pval=pval, detail='tested', split_by=how)
 
-    # guard against a degenerate split (e.g. all samples land on one side)
-    if indx_low.sum() < min_bin_size or indx_high.sum() < min_bin_size:
-        return []
-
-    Y_low, Y_probs_low = Y[indx_low], Y_probs[indx_low,:]
-    Y_high, Y_probs_high = Y[indx_high], Y_probs[indx_high,:]
-
-    llr = split_and_return_ll(Y, Y_probs, t_star)
-    llr = split_and_return_ll(Y, Y_probs, t_star)
-    if np.isnan(llr):
-        print("NaN in llr! t_star:", t_star, "len(Y):", len(Y), "Y.sum():", Y.sum())
-
-    null_dist = binomial_null_model(Y, Y_probs, n_times = n_times, M = N_perm, lower = lower, upper = upper)
-    # null_per = mi_null_model(Y, Y_probs, M = N_perm, k = k_mi)
-    # print(alpha, null_per)
-    # print((Y_probs[:,1].min(), Y_probs[:,1].max(), t_star))
-    thresh = np.quantile(null_dist, 1-alpha)
-    #print(llr, thresh)
-
-    if llr <= thresh:
-        return []
-    
-    #print(llr, thresh)
-
-
-
-    #criteria = check_split_supported(Y, Y_probs, t_star, indx_low, indx_high)  # <- FIC test goes here
-
-    
-
-    # if not criteria:
-    #     return [t_star]  # accept as a leaf boundary, stop recursing further
-
-    eps_low = 0.01 * (Y_probs_low[:,1].max() - Y_probs_low[:,1].min())
-    eps_high = 0.01 * (Y_probs_high[:,1].max() - Y_probs_high[:,1].min())
-    #print(eps_low, eps_high)
-
-    left = _threshold_recursion(Y_low, Y_probs_low,
-                                lower=Y_probs_low[:,1].min() + eps_low,
-                                upper=Y_probs_low[:,1].max() - eps_low,
-                                n_times=n_times, N_rec=N_rec, depth=depth + 1,
-                                min_bin_size=min_bin_size,
-                                alpha=alpha, N_perm=N_perm)
-    right = _threshold_recursion(Y_high, Y_probs_high,
-                                 lower=Y_probs_high[:,1].min() + eps_high,
-                                 upper=Y_probs_high[:,1].max() - eps_high,
-                                 n_times=n_times, N_rec=N_rec, depth=depth + 1,
-                                 min_bin_size=min_bin_size, 
-                                alpha=alpha, N_perm=N_perm)
-
+    indx_low = (p < t_star); indx_high = ~indx_low
+    if log is not None:
+        log.append(dict(depth=depth, N=len(Y), lower=float(lower), upper=float(upper), outcome='split',
+                        t_star=t_star, llr=float(llr), pval=pval, split_by=how))
+    Y_low, Y_probs_low = Y[indx_low], Y_probs[indx_low, :]
+    Y_high, Y_probs_high = Y[indx_high], Y_probs[indx_high, :]
+    eps_low = 0.01 * (Y_probs_low[:, 1].max() - Y_probs_low[:, 1].min())
+    eps_high = 0.01 * (Y_probs_high[:, 1].max() - Y_probs_high[:, 1].min())
+    kw = dict(n_times=n_times, N_rec=N_rec, depth=depth + 1, min_bin_size=min_bin_size, alpha=alpha, N_perm=N_perm,
+              log=log, split_rule=split_rule, edge_margin=edge_margin, min_class_count=min_class_count)
+    left = _threshold_recursion(Y_low, Y_probs_low, lower=Y_probs_low[:, 1].min() + eps_low,
+                                upper=Y_probs_low[:, 1].max() - eps_low, **kw)
+    right = _threshold_recursion(Y_high, Y_probs_high, lower=Y_probs_high[:, 1].min() + eps_high,
+                                 upper=Y_probs_high[:, 1].max() - eps_high, **kw)
     return [t_star] + left + right
 
+
+def threshold_recursion(Y, Y_probs, lower=.05, upper=.94, n_times=100, N_rec=60, depth=0, min_bin_size=50,
+                        N_perm=1000, alpha=.05, log=None, split_rule='tuned_then_scan', edge_margin=.05, min_class_count=20):
+    lst_out = _threshold_recursion(Y, Y_probs, lower=lower, upper=upper, n_times=n_times, N_rec=N_rec, depth=depth,
+                                   min_bin_size=min_bin_size, alpha=alpha, N_perm=N_perm, log=log,
+                                   split_rule=split_rule, edge_margin=edge_margin, min_class_count=min_class_count)
+    lst_out = enforce_odd_count(lst_out)
+    lst_out = np.sort(np.append(lst_out, [0, 1]))
+    return (lst_out[0::2], lst_out[1::2])
+
+
+def summarize_stops(log):
+    if not log:
+        print("log is empty: the recursion did not run in this call (was rec= passed in?)"); return
+    stops = [r for r in log if r['outcome'] != 'split']
+    print(f"{sum(r['outcome'] == 'split' for r in log)} splits ({sum(r.get('split_by') == 'scan' for r in log if r['outcome'] == 'split')} by scan), "
+          f"{len(stops)} stopped branches, deepest node at depth {max(r['depth'] for r in log)}")
+    keys = sorted({(r['outcome'], r.get('detail', '')) for r in stops}, key=lambda k: -sum((r['outcome'], r.get('detail', '')) == k for r in stops))
+    for k in keys:
+        rows = [r for r in stops if (r['outcome'], r.get('detail', '')) == k]
+        line = f"  {len(rows):3d}  {k[0]}" + (f" [{k[1]}]" if k[1] else "") + f"   (segment sizes: median {int(np.median([r['N'] for r in rows]))}, min {min(r['N'] for r in rows)})"
+        if k[1] == 'tested':
+            pv = [r['pval'] for r in rows]; line += f"; p-values: median {np.median(pv):.2f}, min {min(pv):.2f}"
+        print(line)
 
 def enforce_odd_count(t_stars):
     """Ensure the number of interior thresholds is odd by merging
@@ -466,24 +503,12 @@ def enforce_odd_count(t_stars):
     return t_stars
 
 
-def threshold_recursion(Y, Y_probs, lower=.05, upper=.94, n_times=100,
-                         N_rec=10, depth=0, min_bin_size=50, N_perm = 1000):
-                         
-    lst_out = _threshold_recursion(Y, Y_probs, lower=lower, upper=upper, n_times=n_times,
-                         N_rec=N_rec, depth=depth, min_bin_size=min_bin_size, N_perm = N_perm)
-
-    lst_out = enforce_odd_count(lst_out)
-    lst_out = np.sort(np.append(lst_out, [0,1]))
-    return (lst_out[0::2],lst_out[1::2])
-
-
 @jit(nopython = True)
 def split_and_return_ll(Y, Y_probs, t_star):
     indx_low = (Y_probs[:,1] < t_star)
     indx_high = ~indx_low
     Y_low, Y_probs_low = Y[indx_low], Y_probs[indx_low,:]
     Y_high, Y_probs_high = Y[indx_high], Y_probs[indx_high,:]
-
 
     if len(Y_low) == 0 or len(Y_high) == 0:
         return 0.0   # degenerate split under this null draw contributes zero evidence for splitting
@@ -495,7 +520,10 @@ def split_and_return_ll(Y, Y_probs, t_star):
     llr = ll - (ll_low + ll_high)
 
     return llr
-    
+
+def _nll(k, n):
+    pp = np.clip(k / n, 1e-10, 1 - 1e-10)
+    return -k * np.log(pp) - (n - k) * np.log(1 - pp)
 
 @jit(nopython = True) 
 def binomial_ll(Y, Y_probs):
@@ -507,26 +535,6 @@ def binomial_ll(Y, Y_probs):
         p = eps
     elif p > 1 - eps:
         p = 1 - eps
-    
+
     ll = - K*np.log(p) - (N-K)*np.log(1-p)
     return ll
-
-@jit(nopython = True)
-def binomial_null_model(Y, Y_probs, n_times = 100, M = 1_000, lower = .05, upper = .95):
-    p = Y.mean()
-    N = len(Y)
-    V_null_dist = np.zeros(M)
-
-    for sim in range(M):
-        Y_sim = np.random.binomial(1, p, size=N)
-        t_sim = tune_threshold(Y_sim, Y_probs, lower=lower, upper=upper, n=n_times)
-        V_sim = split_and_return_ll(Y_sim, Y_probs, t_sim)
-        if np.isnan(V_sim):
-            print("NaN at sim", sim, "t_sim:", t_sim, "Y_sim.sum():", Y_sim.sum(), "N:", N)
-        V_null_dist[sim] = V_sim
-    # for sim in range(M):
-    #     Y_sim = np.random.binomial(1, p, size = N)   # same n, same p_i's, new random labels
-    #     t_sim = tune_threshold(Y_sim, Y_probs, lower=lower, upper=upper, n=n_times)
-    #     V_sim = split_and_return_ll(Y_sim, Y_probs, t_sim)   # your LR statistic
-    #     V_null_dist[sim] = V_sim
-    return V_null_dist

@@ -48,20 +48,32 @@ where the local vs global prevalence is a linear interpolation of the local prev
 Next comes the adjustment step:
 
 ```
-Q = gap.adjust_probabilities(
-                        Y_probs,         ## model outputs on the new data set
-                        alpha_out,       ## output of build_gapcc function
-                        Y=None,          ## true labels of the new data set (primarily for experimentation
-                        norm=False)      ## whether to normalize the confusion matrix prior to adjusting
+Q, (estimate, CI_lower, CI_upper) = gap.adjust_probabilities(
+                        Y_probs,              ## model output probabilities
+                        alpha_out,            ## output of build_gapcc
+                        Y = None,             ## real class assignments, if available (for testing purposes only)
+                        norm = True,          ## whether to normalize the output (always pick true)
+                        verbose = True,       ## prints information about each bin's estimate
+                        global_est = 'apccv', ## change the global estimate
+                        anchor = True,        ## anchor the total output to the estimated global prevalence
+                        return_CI = True      ## whether to return the count estimate with the 95% confidence interval 
+                        ) 
+```
+
+The output is a numpy array, where the first column is the model output probabilities, and the second column is the adjusted probabilities. If one picks return_CI = True, then it also returns the global count estimates and the 95% confidence interval associated to the global counts. If return_CI = False, it returns Q only 
+
+To estimate counts and confidence intervals on arbitrary subsets of the data, use the subset_intervals function
 
 ```
 
-The output is a numpy array, where the first column is the model output probabilities, and the second column is the adjusted probabilities. One can then estimate the counts, and compute the variance as:
 
-```
-q = Q[:,1]
-N_counts = q.sum()
-var = (q*(1-q)).sum()
+output_dictionary = gap.subset_intervals(
+                                     out,          ## output of build_gapcc
+                                     Y_probs,      ## P(Y = 1|x) for the whole data set
+                                     masks,        ## boolean vector or list of boolean vectors for the subset of interest
+                                     anchor=True,  ## anchor total output to the estimate global prevalence
+                                     level=0.95    ## level of the confidence interval
+                                      )
 ```
 
-One can use these outputs Q to calculate the counts and variance of the counts on any arbitrary subset of the data. 
+The confidence interval utilizes a negative binomial count model due to inherently noisy estimates of the mean $\sum_{I\in S} Q_i together with Poisson counts. If the estimate variance is greater than the mean, it falls back to a normal approximation of the underlying Poisson count distribution. Confidence intervals are built using a combination of variance of the underlying count model, and imperfect estimates of the global prevalence, and bin specific prevalence. 

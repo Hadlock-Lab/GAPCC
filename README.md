@@ -70,7 +70,7 @@ To estimate counts and confidence intervals on arbitrary subsets of the data, us
 output_dictionary = gap.subset_intervals(
                                      out,          ## output of build_gapcc
                                      Y_probs,      ## P(Y = 1|x) for the whole data set
-                                     masks,        ## boolean vector or list of boolean vectors for the subset of interest
+                                     masks,        ## boolean vector or list of boolean vectors for the subsets of interest
                                      anchor=True,  ## anchor total output to the estimate global prevalence
                                      level=0.95    ## level of the confidence interval
                                       )

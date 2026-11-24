@@ -76,4 +76,17 @@ output_dictionary = gap.subset_intervals(
                                       )
 ```
 
-The confidence interval utilizes a negative binomial count model due to inherently noisy estimates of the mean $\sum_{I\in S} Q_i together with Poisson counts. If the estimate variance is greater than the mean, it falls back to a normal approximation of the underlying Poisson count distribution. Confidence intervals are built using a combination of variance of the underlying count model, and imperfect estimates of the global prevalence, and bin specific prevalence. 
+The confidence interval utilizes a negative binomial count model due to inherently noisy estimates of the mean $\sum_{I\in S} Q_i together with Poisson counts. If the estimate variance is greater than the mean, it falls back to a normal approximation of the underlying Poisson count distribution. Confidence intervals are built using a combination of variance of the underlying count model, and imperfect estimates of the global prevalence, and bin specific prevalence. The output is a dictionary of the form: 
+
+```
+output_dictionary = {T : estimate of the counts on each provided subset,
+                    lo: lower bound for the CI for each subset,
+                    hi: upper bound for the CI for each subset,
+                    sd: total standard deviation for each subset,
+                    V_alea : contribution to the variance from the count model for each subset.
+                    V_cal : contribution to the variance from the calibration dataset for each subset, 
+                    V_dep : contribution to the variance from each subset,
+                    alpha : estimate of the prevalence for each subset
+                    Q : adjusted probabilities for each subset
+                    }
+```

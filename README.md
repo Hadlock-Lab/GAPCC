@@ -49,15 +49,15 @@ Next comes the adjustment step:
 
 ```
 Q, (estimate, CI_lower, CI_upper) = gap.adjust_probabilities(
-                        Y_probs,              ## model output probabilities
-                        alpha_out,            ## output of build_gapcc
-                        Y = None,             ## real class assignments, if available (for testing purposes only)
-                        norm = True,          ## whether to normalize the output (always pick true)
-                        verbose = True,       ## prints information about each bin's estimate
-                        global_est = 'apccv', ## change the global estimate
-                        anchor = True,        ## anchor the total output to the estimated global prevalence
-                        return_CI = True      ## whether to return the count estimate with the 95% confidence interval 
-                        ) 
+                                                          Y_probs,              ## model output probabilities
+                                                          alpha_out,            ## output of build_gapcc
+                                                          Y = None,             ## real class assignments, if available (for testing purposes only)
+                                                          norm = True,          ## whether to normalize the output (always pick true)
+                                                          verbose = True,       ## prints information about each bin's estimate
+                                                          global_est = 'apccv', ## change the global estimate
+                                                          anchor = True,        ## anchor the total output to the estimated global prevalence
+                                                          return_CI = True      ## whether to return the count estimate with the 95% confidence interval 
+                                                          ) 
 ```
 
 The output is a numpy array, where the first column is the model output probabilities, and the second column is the adjusted probabilities. If one picks return_CI = True, then it also returns the global count estimates and the 95% confidence interval associated to the global counts. If return_CI = False, it returns Q only 

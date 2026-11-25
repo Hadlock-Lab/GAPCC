@@ -9,7 +9,6 @@ from scipy.stats import norm, nbinom
 
 def _lg(s, eps=1e-9): return logit(np.clip(s, eps, 1 - eps))
 
-
 def _as_masks(masks, N):
     """Accepts: a list of boolean arrays, a 2-D boolean array (one row per subset), a single 1-D boolean or 0/1 array, or index arrays."""
     if isinstance(masks, np.ndarray) and masks.ndim == 1: masks = [masks]           # a single subset
@@ -25,12 +24,12 @@ def _as_masks(masks, N):
         out.append(m)
     return out
 
-
 def subset_intervals(out, z, masks, anchor=True, level=0.95):
     """out: build_gapcc output (alpha_dict, (p1, p0)).  z: deployment score vector P(Y=1).  masks: list of boolean arrays over z (the subsets).
        Returns a dict: T (estimated counts), lo, hi (negative-binomial interval, normal if the variance is below the mean), and the variance
        pieces aleatory / calibration / deployment-alpha.  Conditions on the bins and thresholds in `out`; covers calibration noise, the noise of
-       the global estimate on the deployment set, and label noise, but not bias (for example a classifier that is miscalibrated inside a covariate subgroup)."""
+       the global estimate on the deployment set (corrected for the part it shares with the expected count when anchor=True), and label noise,
+       but not bias (for example a classifier that is miscalibrated inside a covariate subgroup)."""
     alpha_dict, (p1, p0) = out; z = np.asarray(z, float); N = len(z); masks = _as_masks(masks, N)
     lows = np.array(list(alpha_dict.keys())); thr = np.array([alpha_dict[l][0] for l in lows]); K = len(lows); K2 = 2 * K
     kbin = lambda p: np.clip(np.searchsorted(lows, p, side='right') - 1, 0, K - 1)
@@ -45,7 +44,7 @@ def subset_intervals(out, z, masks, anchor=True, level=0.95):
         m = kd == k
         if m.any(): s[m] = shift_membership(z[m], int((z[m] >= thr[k]).sum()))
     hd = expit(_lg(z) + d); zbar, var_z = hd.mean(), hd.var(ddof=1) / N
-    def Qfun(phi):
+    def Qfun(phi, anchor=anchor):
         m1, m0, zb = phi[:K2 + 1], phi[K2 + 1:2 * K2 + 2], phi[-1]; r1, e1, r0, e0 = m1[:K2], m1[K2], m0[:K2], m0[K2]
         a = float(np.clip((zb - e0) / (e1 - e0), 0.0, 1.0)); den = a * r1 + (1 - a) * r0; q = np.divide(a * r1, den, out=np.zeros(K2), where=den > 0)
         Q = q[2 * kd] * (1 - s) + q[2 * kd + 1] * s
@@ -58,11 +57,16 @@ def subset_intervals(out, z, masks, anchor=True, level=0.95):
         J[:, j] = (f(up) - f(dn)) / (up[j] - dn[j])
     Sig = np.zeros((P - 1, P - 1)); Sig[:K2 + 1, :K2 + 1] = summ[0][1]; Sig[K2 + 1:, K2 + 1:] = summ[1][1]
     V_cal = np.einsum('ij,jk,ik->i', J[:, :-1], Sig, J[:, :-1]); V_dep = J[:, -1] ** 2 * var_z
+    if anchor:    # anchoring pins sum(Q) to N*alpha_hat, whose sampling wobble is shared with the expected count given the scores; count only the unshared part
+        Q0 = Qfun(phi, False); var_h, var_q, cov_hq = hd.var(ddof=1), Q0.var(ddof=1), np.cov(hd, Q0)[0, 1]
+        c = np.array([(Q[m] * (1 - Q[m])).sum() for m in masks]) / (Q * (1 - Q)).sum()                         # share of the anchoring adjustment that lands on each subset
+        V_dep = np.maximum(J[:, -1] ** 2 * var_h / N + c ** 2 * N * var_q - 2 * J[:, -1] * c * cov_hq, 0.0)
     V_alea = np.array([(Q[m] * (1 - Q[m])).sum() for m in masks]); T = np.array([Q[m].sum() for m in masks]); V = V_alea + V_cal + V_dep
     zc = norm.ppf(0.5 + level / 2); lo, hi = T - zc * np.sqrt(V), T + zc * np.sqrt(V)
     ok = V > T * 1.0001; r = T[ok] ** 2 / (V[ok] - T[ok]); p = r / (r + T[ok])
     lo[ok] = nbinom.ppf(0.5 - level / 2, r, p); hi[ok] = nbinom.ppf(0.5 + level / 2, r, p); lo = np.maximum(lo, 0)
     return dict(T=T, lo=lo, hi=hi, sd=np.sqrt(V), V_alea=V_alea, V_cal=V_cal, V_dep=V_dep, alpha=a_hat, Q=Q)
+
 
 
 def rescale_to_total(Q, target, eps=1e-12):

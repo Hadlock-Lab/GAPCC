@@ -208,9 +208,9 @@ def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = True, verbose = Tr
     bin_idx = np.searchsorted(bins, Y_probs[:,1], side = 'right') - 1
     adjusted_probs = np.zeros_like(Y_probs)
 
-    if global_est == 'apccv':
+    if global_est.lower() == 'apccv':
         alpha_global, pi_star = apccv(Y_probs[:,1], p1, p0)
-    elif global_est == 'apcc':
+    elif global_est.lower() == 'apcc':
         alpha_global = (Y_probs[:,1].mean() - p0.mean())/(p1.mean() - p0.mean())
     else:
         raise ValueError('Support only for APCC and APCCv global estimates.')

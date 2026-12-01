@@ -49,7 +49,7 @@ def subset_intervals(out, z, masks, anchor=True, level=0.95, global_est='apccv')
     Returns a dict: T, lo, hi, sd, V_alea (label noise), V_cal (calibration noise), V_dep (deployment noise), alpha, Q (item estimates), global_est.
     """
     global_est = str(global_est).lower()
-    if global_est not in ('apccv', 'apcc'):
+    if global_est.lower() not in ('apccv', 'apcc'):
         raise ValueError(f"global_est must be 'apccv' or 'apcc', got {global_est!r}")
 
     # ---- 1. inputs and the bin / cell structure ----
@@ -210,8 +210,10 @@ def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = True, verbose = Tr
 
     if global_est == 'apccv':
         alpha_global, pi_star = apccv(Y_probs[:,1], p1, p0)
-    else:
+    elif global_est == 'apcc':
         alpha_global = (Y_probs[:,1].mean() - p0.mean())/(p1.mean() - p0.mean())
+    else:
+        raise ValueError('Support only for APCC and APCCv global estimates.')
 
     for b in range(len(bins)):
         thresh, cm_true, interp = alpha_out[bins[b]]
@@ -271,7 +273,7 @@ def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = True, verbose = Tr
     
     if return_CI:
         z = Y_probs[:, 1]
-        out_dict = subset_intervals((alpha_out, (p1, p0)), z, [np.ones(len(z), bool)], anchor=anchor, level=0.95)
+        out_dict = subset_intervals((alpha_out, (p1, p0)), z, [np.ones(len(z), bool)], anchor=anchor, level=0.95, global_est = global_est.lower())
 
     if anchor:
         adjusted_probs[:, 1] = rescale_to_total(adjusted_probs[:, 1], len(Y_probs) * alpha_global)

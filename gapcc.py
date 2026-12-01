@@ -24,48 +24,145 @@ def _as_masks(masks, N):
         out.append(m)
     return out
 
-def subset_intervals(out, z, masks, anchor=True, level=0.95):
-    """out: build_gapcc output (alpha_dict, (p1, p0)).  z: deployment score vector P(Y=1).  masks: list of boolean arrays over z (the subsets).
-       Returns a dict: T (estimated counts), lo, hi (negative-binomial interval, normal if the variance is below the mean), and the variance
-       pieces aleatory / calibration / deployment-alpha.  Conditions on the bins and thresholds in `out`; covers calibration noise, the noise of
-       the global estimate on the deployment set (corrected for the part it shares with the expected count when anchor=True), and label noise,
-       but not bias (for example a classifier that is miscalibrated inside a covariate subgroup)."""
-    alpha_dict, (p1, p0) = out; z = np.asarray(z, float); N = len(z); masks = _as_masks(masks, N)
-    lows = np.array(list(alpha_dict.keys())); thr = np.array([alpha_dict[l][0] for l in lows]); K = len(lows); K2 = 2 * K
-    kbin = lambda p: np.clip(np.searchsorted(lows, p, side='right') - 1, 0, K - 1)
-    a_hat, pi_star = apccv(z, p1, p0); d = logit(pi_star) - logit(len(p1) / (len(p1) + len(p0)))               # APCCv prior and its logit shift
-    pc = np.concatenate([p1, p0]); yc = np.concatenate([np.ones(len(p1)), np.zeros(len(p0))]); kc = kbin(pc); cc = 2 * kc + (pc >= thr[kc])
-    hc = expit(_lg(pc) + d); summ = []
-    for cls in (1, 0):                                                   # per-class means of [cell indicators, h] and their covariance
-        m = yc == cls; V = np.zeros((m.sum(), K2 + 1)); V[np.arange(m.sum()), cc[m]] = 1.0; V[:, K2] = hc[m]
-        summ.append((V.mean(0), np.cov(V, rowvar=False) / m.sum()))
-    kd = kbin(z); s = np.zeros(N)
-    for k in range(K):
-        m = kd == k
-        if m.any(): s[m] = shift_membership(z[m], int((z[m] >= thr[k]).sum()))
-    hd = expit(_lg(z) + d); zbar, var_z = hd.mean(), hd.var(ddof=1) / N
-    def Qfun(phi, anchor=anchor):
-        m1, m0, zb = phi[:K2 + 1], phi[K2 + 1:2 * K2 + 2], phi[-1]; r1, e1, r0, e0 = m1[:K2], m1[K2], m0[:K2], m0[K2]
-        a = float(np.clip((zb - e0) / (e1 - e0), 0.0, 1.0)); den = a * r1 + (1 - a) * r0; q = np.divide(a * r1, den, out=np.zeros(K2), where=den > 0)
-        Q = q[2 * kd] * (1 - s) + q[2 * kd + 1] * s
-        return rescale_to_total(Q, N * a) if anchor else Q
-    phi = np.concatenate([summ[0][0], summ[1][0], [zbar]]); P = len(phi); Q = Qfun(phi); f = lambda ph: (lambda Qv: np.array([Qv[m].sum() for m in masks]))(Qfun(ph))
-    nonneg = np.zeros(P, bool); nonneg[:K2] = True; nonneg[K2 + 1:2 * K2 + 1] = True; J = np.zeros((len(masks), P))
-    for j in range(P):                                                    # numerical Jacobian (central; one-sided at zero cell masses)
-        step = max(1e-7, 1e-6 * abs(phi[j])); up, dn = phi.copy(), phi.copy(); up[j] += step; dn[j] -= step
-        if nonneg[j]: dn[j] = max(dn[j], 0.0)
-        J[:, j] = (f(up) - f(dn)) / (up[j] - dn[j])
-    Sig = np.zeros((P - 1, P - 1)); Sig[:K2 + 1, :K2 + 1] = summ[0][1]; Sig[K2 + 1:, K2 + 1:] = summ[1][1]
-    V_cal = np.einsum('ij,jk,ik->i', J[:, :-1], Sig, J[:, :-1]); V_dep = J[:, -1] ** 2 * var_z
-    if anchor:    # anchoring pins sum(Q) to N*alpha_hat, whose sampling wobble is shared with the expected count given the scores; count only the unshared part
-        Q0 = Qfun(phi, False); var_h, var_q, cov_hq = hd.var(ddof=1), Q0.var(ddof=1), np.cov(hd, Q0)[0, 1]
-        c = np.array([(Q[m] * (1 - Q[m])).sum() for m in masks]) / (Q * (1 - Q)).sum()                         # share of the anchoring adjustment that lands on each subset
-        V_dep = np.maximum(J[:, -1] ** 2 * var_h / N + c ** 2 * N * var_q - 2 * J[:, -1] * c * cov_hq, 0.0)
-    V_alea = np.array([(Q[m] * (1 - Q[m])).sum() for m in masks]); T = np.array([Q[m].sum() for m in masks]); V = V_alea + V_cal + V_dep
-    zc = norm.ppf(0.5 + level / 2); lo, hi = T - zc * np.sqrt(V), T + zc * np.sqrt(V)
-    ok = V > T * 1.0001; r = T[ok] ** 2 / (V[ok] - T[ok]); p = r / (r + T[ok])
-    lo[ok] = nbinom.ppf(0.5 - level / 2, r, p); hi[ok] = nbinom.ppf(0.5 + level / 2, r, p); lo = np.maximum(lo, 0)
-    return dict(T=T, lo=lo, hi=hi, sd=np.sqrt(V), V_alea=V_alea, V_cal=V_cal, V_dep=V_dep, alpha=a_hat, Q=Q)
+def subset_intervals(out, z, masks, anchor=True, level=0.95, global_est='apccv'):
+    """Estimated count and confidence interval for each subset of the deployment set.
+
+    out         : output of build_gapcc, i.e. (alpha_dict, (p1, p0)); p1 / p0 are the calibration scores of the true positives / negatives
+    z           : scores P(Y=1) of ALL deployment points (the global prevalence is estimated from the whole set)
+    masks       : the subsets: a list of boolean arrays over z, a 2-D boolean array, or index arrays (see _as_masks)
+    anchor      : True -> item estimates are rescaled to sum to N * alpha_hat, exactly as adjust_probabilities(anchor=True)
+    level       : coverage of the interval
+    global_est  : 'apccv' or 'apcc'. Use the same value you pass to adjust_probabilities.
+
+    How it works
+      1. Global prevalence alpha_hat compares the mean of h(z) on the deployment set with the mean of h among calibration positives (e1)
+         and negatives (e0): alpha_hat = (mean h(z) - e0) / (e1 - e0).  h is the raw score for APCC and a logit-shifted score for APCCv.
+      2. Every bin has two cells (scores below / at-or-above its threshold).  With r1 / r0 the share of calibration positives / negatives in a cell,
+         the cell posterior is alpha*r1 / (alpha*r1 + (1-alpha)*r0).
+      3. Item estimate Q_i = cell posterior below * (1 - s_i) + cell posterior above * s_i, where s_i is the membership shift of adjust_probabilities.
+         A subset's estimate T is the sum of Q_i over its points.
+      4. Uncertainty: T is a smooth function of a parameter vector phi = (calibration cell shares and class means of h, deployment mean of h).
+         The delta method gives its variance as J Sigma J', with J the numerical Jacobian and Sigma the covariance of phi.
+      5. Interval: total variance = label noise + calibration noise + deployment noise.  A negative binomial with that variance is used
+         (a normal if the variance is below the mean).  It conditions on the bins and thresholds in `out`.
+
+    Returns a dict: T, lo, hi, sd, V_alea (label noise), V_cal (calibration noise), V_dep (deployment noise), alpha, Q (item estimates), global_est.
+    """
+    global_est = str(global_est).lower()
+    if global_est not in ('apccv', 'apcc'):
+        raise ValueError(f"global_est must be 'apccv' or 'apcc', got {global_est!r}")
+
+    # ---- 1. inputs and the bin / cell structure ----
+    alpha_dict, (p1, p0) = out
+    z = np.asarray(z, float)
+    n_dep = len(z)
+    masks = _as_masks(masks, n_dep)
+    bin_lows = np.array(list(alpha_dict.keys()))                          # lower edge of every bin
+    thresholds = np.array([alpha_dict[low][0] for low in bin_lows])       # tuned threshold of every bin
+    n_bins = len(bin_lows)
+    n_cells = 2 * n_bins                                                  # cell 2k = below the threshold of bin k, cell 2k+1 = at or above it
+
+    def bin_of(scores):
+        return np.clip(np.searchsorted(bin_lows, scores, side='right') - 1, 0, n_bins - 1)
+
+    def cell_of(scores):
+        b = bin_of(scores)
+        return 2 * b + (scores >= thresholds[b])
+
+    # ---- 2. global prevalence estimate, and the transform h it is built on ----
+    if global_est == 'apccv':
+        alpha_hat, pi_star = apccv(z, p1, p0)
+        logit_shift = logit(pi_star) - logit(len(p1) / (len(p1) + len(p0)))
+        h = lambda scores: expit(_lg(scores) + logit_shift)
+    else:
+        alpha_hat = (z.mean() - p0.mean()) / (p1.mean() - p0.mean())
+        h = lambda scores: scores
+
+    # ---- 3. calibration summaries: per class, the mean of [cell indicators, h] and the covariance of that mean ----
+    scores_cal = np.concatenate([p1, p0])
+    is_positive = np.concatenate([np.ones(len(p1), bool), np.zeros(len(p0), bool)])
+    cell_cal, h_cal = cell_of(scores_cal), h(scores_cal)
+    class_mean, class_cov = [], []
+    for in_class in (is_positive, ~is_positive):                          # positives first, then negatives
+        n_class = int(in_class.sum())
+        per_point = np.zeros((n_class, n_cells + 1))                      # one row per calibration point of this class
+        per_point[np.arange(n_class), cell_cal[in_class]] = 1.0           # 1 in the point's cell
+        per_point[:, n_cells] = h_cal[in_class]                           # last column: the transformed score
+        class_mean.append(per_point.mean(axis=0))
+        class_cov.append(np.cov(per_point, rowvar=False) / n_class)       # covariance of the class mean
+
+    # ---- 4. deployment quantities that do not depend on the calibration noise ----
+    bin_dep = bin_of(z)
+    s = np.zeros(n_dep)                                                   # membership shift (as in adjust_probabilities)
+    for k in range(n_bins):
+        in_bin = bin_dep == k
+        if in_bin.any():
+            n_above = int((z[in_bin] >= thresholds[k]).sum())
+            s[in_bin] = shift_membership(z[in_bin], n_above)
+    h_dep = h(z)
+    zbar = h_dep.mean()                                                   # deployment mean of h
+    var_zbar = h_dep.var(ddof=1) / n_dep
+
+    # ---- 5. the estimator as a function of phi = [positives: cell shares, e1 | negatives: cell shares, e0 | deployment mean of h] ----
+    def item_estimates(phi, anchored):
+        share_pos, e1 = phi[:n_cells], phi[n_cells]
+        share_neg, e0 = phi[n_cells + 1:2 * n_cells + 1], phi[2 * n_cells + 1]
+        alpha = float(np.clip((phi[-1] - e0) / (e1 - e0), 0.0, 1.0))
+        denominator = alpha * share_pos + (1 - alpha) * share_neg
+        cell_posterior = np.divide(alpha * share_pos, denominator, out=np.zeros(n_cells), where=denominator > 0)
+        Q = cell_posterior[2 * bin_dep] * (1 - s) + cell_posterior[2 * bin_dep + 1] * s
+        return rescale_to_total(Q, n_dep * alpha) if anchored else Q
+
+    def subset_totals(phi, anchored):
+        Q = item_estimates(phi, anchored)
+        return np.array([Q[m].sum() for m in masks])
+
+    phi_hat = np.concatenate([class_mean[0], class_mean[1], [zbar]])
+    n_par = len(phi_hat)
+    Q = item_estimates(phi_hat, anchor)
+
+    # ---- 6. numerical Jacobian of the subset totals with respect to phi ----
+    cell_share_entry = np.zeros(n_par, bool)                              # cell shares cannot go below zero
+    cell_share_entry[:n_cells] = True
+    cell_share_entry[n_cells + 1:2 * n_cells + 1] = True
+    J = np.zeros((len(masks), n_par))
+    for j in range(n_par):
+        step = max(1e-7, 1e-6 * abs(phi_hat[j]))
+        up, down = phi_hat.copy(), phi_hat.copy()
+        up[j] += step
+        down[j] -= step
+        if cell_share_entry[j]:
+            down[j] = max(down[j], 0.0)
+        J[:, j] = (subset_totals(up, anchor) - subset_totals(down, anchor)) / (up[j] - down[j])
+
+    # ---- 7. variances ----
+    cov_phi = np.zeros((n_par - 1, n_par - 1))                            # covariance of the calibration part of phi (positives and negatives are independent)
+    cov_phi[:n_cells + 1, :n_cells + 1] = class_cov[0]
+    cov_phi[n_cells + 1:, n_cells + 1:] = class_cov[1]
+    J_cal, J_dep = J[:, :-1], J[:, -1]
+    V_cal = np.einsum('ij,jk,ik->i', J_cal, cov_phi, J_cal)               # calibration noise
+    V_dep = J_dep ** 2 * var_zbar                                         # noise of alpha_hat from which deployment points happen to be in the set
+    if anchor:
+        # Anchoring pins sum(Q) to N * alpha_hat.  alpha_hat's sampling wobble is shared with the true expected count given the scores,
+        # so only the unshared part is error: subtract what the anchored total does not track.
+        Q_free = item_estimates(phi_hat, False)                           # item estimates without anchoring
+        var_h, var_q, cov_hq = h_dep.var(ddof=1), Q_free.var(ddof=1), np.cov(h_dep, Q_free)[0, 1]
+        share = np.array([(Q[m] * (1 - Q[m])).sum() for m in masks]) / (Q * (1 - Q)).sum()     # share of the anchoring adjustment landing on each subset
+        V_dep = np.maximum(J_dep ** 2 * var_h / n_dep + share ** 2 * n_dep * var_q - 2 * J_dep * share * cov_hq, 0.0)
+    V_alea = np.array([(Q[m] * (1 - Q[m])).sum() for m in masks])         # label noise given the item probabilities (Poisson-binomial variance)
+    T = np.array([Q[m].sum() for m in masks])
+    V = V_alea + V_cal + V_dep
+
+    # ---- 8. interval: negative binomial with mean T and variance V (normal if V is not above T) ----
+    z_crit = norm.ppf(0.5 + level / 2)
+    lo, hi = T - z_crit * np.sqrt(V), T + z_crit * np.sqrt(V)
+    overdispersed = V > T * 1.0001
+    r = T[overdispersed] ** 2 / (V[overdispersed] - T[overdispersed])
+    p = r / (r + T[overdispersed])
+    lo[overdispersed] = nbinom.ppf(0.5 - level / 2, r, p)
+    hi[overdispersed] = nbinom.ppf(0.5 + level / 2, r, p)
+    lo = np.maximum(lo, 0)
+    return dict(T=T, lo=lo, hi=hi, sd=np.sqrt(V), V_alea=V_alea, V_cal=V_cal, V_dep=V_dep, alpha=alpha_hat, Q=Q, global_est=global_est)
 
 
 
@@ -182,6 +279,7 @@ def adjust_probabilities(Y_probs, alpha_out, Y = None, norm = True, verbose = Tr
     if return_CI:
         return adjusted_probs, (out_dict['T'][0], out_dict['lo'][0], out_dict['hi'][0])
     return adjusted_probs
+
 
 
 

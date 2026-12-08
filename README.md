@@ -30,6 +30,7 @@ These probabilities can also be used to compute the variance of the estimate und
 
 ## Licensing, IP, and institutional clearance statement
 The accompanying GAPCC software is separately licensed under the Institute for Systems Biology Noncommercial Research Software License and is not covered by the article’s CC BY license. See the repository LICENSE file `LICENSE.txt` for terms.
+For commercial licensing or other permissions, contact Dr. Jennifer Hadlock of the Institute for Systems Biology [https://hadlock.isbscience.org/contact/].
 
 
 ## General Usage
@@ -113,8 +114,6 @@ output_dictionary = {T : estimate of the counts on each provided subset,
                     Q : adjusted probabilities for each subset
                     }
 ```
-## Commercial licensing or other permissions
-For commercial licensing or other permissions, contact Dr. Jennifer Hadlock of Institute for Systems Biology [https://hadlock.isbscience.org/contact/].
 
 ## Bug reports
 To report issues and bugs, please check opened issues in the GitHub repo issues page first to see if the issue has been reported. Then create a new issue if needed.

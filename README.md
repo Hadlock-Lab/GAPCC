@@ -113,3 +113,8 @@ output_dictionary = {T : estimate of the counts on each provided subset,
                     Q : adjusted probabilities for each subset
                     }
 ```
+## Commercial licensing or other permissions
+For commercial licensing or other permissions, contact Dr. Jennifer Hadlock of Institute for Systems Biology [https://hadlock.isbscience.org/contact/].
+
+## Bug reports
+To report issues and bugs, please check opened issues in the GitHub repo issues page first to see if the issue has been reported. Then create a new issue if needed.

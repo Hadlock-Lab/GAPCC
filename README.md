@@ -10,6 +10,8 @@ These probabilities can also be used to compute the variance of the estimate und
 
 ## Repository Structure
 
+* `Doc/` -- Documentation.
+* `Scripts/` -- Miscellaneous, possibly useful, standalone scripts.
 * `archive/` -- A folder contains past test scripts and shell commands
 * `cell_tests/` -- A folder contains codes to load cell images and run a CNN model on those images
 * `data/` -- A folder contains a zip file of raw data
@@ -22,10 +24,9 @@ These probabilities can also be used to compute the variance of the estimate und
 * `gapcc_validation.ipynb` -- notebook validating the GAPCC pipeline and its subset intervals using simulated data: two overlapping Gaussian classes in 5 dimensions, an XGBoost classifier, calibration data at prevalence 0.80, and deployment data at 0.15 (so only the class prevalence shifts, i.e., exact label shift). Conclusions hold for this toy only.
 * `tutorial.ipynb` -- a tutorial notebook on how to use GAPCC
 * `environment_requirement.yaml` -- Environment requirement file that lists the software packages and versions a project needs to run
-* `Doc/` -- Documentation.
-* `Scripts/` -- Miscellaneous, possibly useful, standalone scripts.
 
 ## Citations
+[add after preprint acceptance]
 
 ## Licensing, IP, and institutional clearance statement
 The accompanying GAPCC software is separately licensed under the Institute for Systems Biology Noncommercial Research Software License and is not covered by the article’s CC BY license. See the repository LICENSE file `LICENSE.txt` for terms.

@@ -20,10 +20,10 @@ These probabilities can also be used to compute the variance of the estimate und
 * `LICENSE.txt` -- What you can do with the code.
 * `README.md` -- This file.
 * `RELEASE_NOTE.md` -- Release notes and news.
+* `environment_requirement.yaml` -- Environment requirement file that lists the software packages and versions a project needs to run. See Doc/Reproduce_documentation on how to reproduce the GAPCC manuscript virtual environment and experiments
 * `gapcc.py` -- main code, contains the function of estimated count and confidence interval for each subset of the deployment set
 * `gapcc_validation.ipynb` -- notebook validating the GAPCC pipeline and its subset intervals using simulated data: two overlapping Gaussian classes in 5 dimensions, an XGBoost classifier, calibration data at prevalence 0.80, and deployment data at 0.15 (so only the class prevalence shifts, i.e., exact label shift). Conclusions hold for this toy only.
 * `tutorial.ipynb` -- a tutorial notebook on how to use GAPCC
-* `environment_requirement.yaml` -- Environment requirement file that lists the software packages and versions a project needs to run
 
 ## Citations
 [add after preprint acceptance]

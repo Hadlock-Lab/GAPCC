@@ -1,0 +1,18 @@
+# Release v0.1.0 — 2026-12-08
+
+The initial released version of Generalized Adjusted Probabilistic Classify and Count (GAPCC) alongside the preprint [add link].
+
+## Highlights
+- **[Constructing the confusion matrices]:** Defines real and predicted label variables and the threshold rule, then the row- and column-normalized confusion matrices as conditional probability distributions — the correspondence underlying confusion-matrix and Bayesian approaches to prior shift. Notes the row-normalized form is the invariant one. [Link to docs]
+- **[Finding the bins]:** Promotes the single-threshold minimization to binary segmentation: find a threshold on the whole dataset, recurse on each side, continue until stopping. Each split is tested by a likelihood ratio test under a binomial model with and without the split, against a permutation null built by shuffling labels within the segment and retuning the threshold.
+- **[From global to local prevalence]:** Derives the local prevalence per bin from Bayes' rule as a closed-form function of the global prevalence and the class-conditional bin masses. The key property: those masses are estimated on calibration data but are invariant under prior shift, so at deployment only the global prevalence must be estimated — supplied by APCCv for its minimum variance within the ratio family.
+- **[Local shifts: mimicking hard and soft equivalence]:** Hard and soft counts are interchangeable when labels are known, but not at deployment. Restores the equivalence without labels by solving for a logit shift within each bin that matches the two sums, using Brent's method.
+- **[Local column-normalized confusion matrices]:** Constructs the per-bin column-normalized matrix from the bin's true positive and true negative rates measured on calibration data, and applies it to the shifted probabilities to obtain the per-item adjusted probabilities.
+- **[Anchoring the total estimate]:** States the strategic reasoning: published algorithms are near optimal, so rather than trying to beat APCCv on the full set, GAPCC anchors its soft total to the APCCv estimate by a global logit shift solved with Brent's method. The contribution is generalizing APCCv to individual probabilities that perform better on subsets, with anchoring also reducing subset variance.
+- **[Variance decomposition]:** Identifies three independent variance sources — the count model, the global estimator on the deployment set, and the calibration set — treating bin edges, thresholds, and the induced bin-specific shifts as fixed, and noting that relaxing this may improve coverage in low-scoring regions. Shows the row-normalized confusion-matrix parameters cancel, then applies the delta method to obtain the total variation.
+- **[Anchoring the total]:** Extends the decomposition to the anchored case. Anchoring introduces the shift parameter Δ, which must be accounted for and which induces dependence between subset variances and the variance of the full set; the implicit function theorem supplies the variation in Δ.
+- **[Confidence intervals: from Poisson-Binomial to Negative Binomial]:** The Poisson-Binomial is under-dispersed, but the calibration and global-prevalence contributions push the total out of that regime, so Poisson-Binomial intervals undercover. The negative binomial is the over-dispersed count model, further justified as a Poisson–Gamma mixture: Poisson counts with a Gamma-distributed noisy mean. Intervals use the decomposition variance with anchored corrections.
+- **[Gradients used to calculate the variances]:** Collects the gradients used in the variance and confidence-interval calculations.
+
+## Known issues
+- None

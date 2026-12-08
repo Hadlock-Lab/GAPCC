@@ -18,7 +18,7 @@ These probabilities can also be used to compute the variance of the estimate und
 * `gapcc.py` -- main code, contains the function of estimated count and confidence interval for each subset of the deployment set
 * `gapcc_validation.ipynb` -- notebook validating the GAPCC pipeline and its subset intervals using simulated data: two overlapping Gaussian classes in 5 dimensions, an XGBoost classifier, calibration data at prevalence 0.80, and deployment data at 0.15 (so only the class prevalence shifts, i.e., exact label shift). Conclusions hold for this toy only.
 * `tutorial.ipynb` -- a tutorial notebook on how to use GAPCC
-* `NEWS.rst` -- Release notes and news.
+* `RELEASE_NOTE.md` -- Release notes and news.
 * `LICENSE.rst` -- What you can do with the code.
 * `CONTRIB.rst` -- An (incomplete) list of people who helped GAPCC in one way or another.
 * `pyproject.toml` -- Project metadata and build configuration.

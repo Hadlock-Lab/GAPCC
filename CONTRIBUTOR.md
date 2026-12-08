@@ -1,5 +1,6 @@
 ## List of co-authors for the GAPCC manuscript
-* Andrew Baumgartner, role: First author, conceptualized the GAPCC design, conducted experiments, and prepared the manuscript
+* Andrew Baumgartner,
+* - role: First author, conceptualized the GAPCC design, conducted experiments, and prepared the manuscript
 * Jared C. Roach, role: conducted experiments and prepared the manuscript
 * Alexandra Ralevski, role: provided code support
 * Sevda Molani, role: provided code support

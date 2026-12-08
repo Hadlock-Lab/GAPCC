@@ -8,13 +8,29 @@ The main crux of GAPCC is a binary segmentation algorithm whereby the threshold 
 
 These probabilities can also be used to compute the variance of the estimate under a Poisson-Binomial model. 
 
+## Repository Structure
+
+* `archive/` -- A folder contains past test scripts and shell commands
+* `cell_tests/` -- A folder contains codes to load cell images and run a CNN model on those images
+* `data/` -- A folder contains a zip file of raw data
+* `testing/` -- A folder contains a use case of using the UCI adult dataset with 100 REP, 10 train, 50 test
+* `README.md` -- This file.
+* `gapcc.py` -- main code, contains the function of estimated count and confidence interval for each subset of the deployment set
+* `gapcc_validation.ipynb` -- notebook validating the GAPCC pipeline and its subset intervals using simulated data: two overlapping Gaussian classes in 5 dimensions, an XGBoost classifier, calibration data at prevalence 0.80, and deployment data at 0.15 (so only the class prevalence shifts, i.e., exact label shift). Conclusions hold for this toy only.
+* `tutorial.ipynb` -- a tutorial notebook on how to use GAPCC
+* `NEWS.rst` -- Release notes and news.
+* `LICENSE.rst` -- What you can do with the code.
+* `CONTRIB.rst` -- An (incomplete) list of people who helped GAPCC in one way or another.
+* `pyproject.toml` -- Project metadata and build configuration.
+* `Doc/` -- Documentation.
+* `Scripts/` -- Miscellaneous, possibly useful, standalone scripts.
 
 ## General Usage
 A simple, worked example can be found in the tutorial.ipynb Jupyter notebook. However, the usage boils down to two functions: 
 
 ### Calibration step
 
-After training a binary classification model using whatever model you want, the calibration step is achieve by the following function call: 
+After training a binary classification model using whatever model you want, the calibration step is achieved by the following function call: 
 
 ```
 out = gapcc.build_gapcc(
@@ -76,7 +92,7 @@ output_dictionary = gap.subset_intervals(
                                       )
 ```
 
-The confidence interval utilizes a negative binomial count model due to inherently noisy estimates of the mean $\sum_{I\in S} Q_i together with Poisson counts. If the estimate variance is greater than the mean, it falls back to a normal approximation of the underlying Poisson count distribution. Confidence intervals are built using a combination of variance of the underlying count model, and imperfect estimates of the global prevalence, and bin specific prevalence. The output is a dictionary of the form: 
+The confidence interval utilizes a negative binomial count model due to inherently noisy estimates of the mean $\sum_{I\in S} Q_i together with Poisson counts. If the estimated variance is greater than the mean, it falls back to a normal approximation of the underlying Poisson count distribution. Confidence intervals are built using a combination of the variance of the underlying count model, imperfect estimates of the global prevalence, and bin-specific prevalence. The output is a dictionary of the form: 
 
 ```
 output_dictionary = {T : estimate of the counts on each provided subset,

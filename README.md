@@ -19,11 +19,17 @@ These probabilities can also be used to compute the variance of the estimate und
 * `gapcc_validation.ipynb` -- notebook validating the GAPCC pipeline and its subset intervals using simulated data: two overlapping Gaussian classes in 5 dimensions, an XGBoost classifier, calibration data at prevalence 0.80, and deployment data at 0.15 (so only the class prevalence shifts, i.e., exact label shift). Conclusions hold for this toy only.
 * `tutorial.ipynb` -- a tutorial notebook on how to use GAPCC
 * `RELEASE_NOTE.md` -- Release notes and news.
-* `LICENSE.rst` -- What you can do with the code.
+* `LICENSE.txt` -- What you can do with the code.
 * `CONTRIB.rst` -- An (incomplete) list of people who helped GAPCC in one way or another.
 * `pyproject.toml` -- Project metadata and build configuration.
 * `Doc/` -- Documentation.
 * `Scripts/` -- Miscellaneous, possibly useful, standalone scripts.
+
+## Citations
+
+## Licensing, IP, and institutional clearance statement
+The accompanying GAPCC software is separately licensed under the Institute for Systems Biology Noncommercial Research Software License and is not covered by the article’s CC BY license. See the repository LICENSE file `LICENSE.txt` for terms.
+
 
 ## General Usage
 A simple, worked example can be found in the tutorial.ipynb Jupyter notebook. However, the usage boils down to two functions: 

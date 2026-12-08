@@ -1,0 +1,50 @@
+INSTITUTE FOR SYSTEMS BIOLOGY (ISB) NONCOMMERCIAL RESEARCH SOFTWARE LICENSE
+Generalized Adjusted Probabilistic Classify and Count (GAPCC)
+Copyright (c) 2026 Institute for Systems Biology. All rights reserved.
+
+1. Software covered
+
+This license applies to the ISB-owned GAPCC source code, scripts, notebooks, and documentation distributed with this license (the "Software"), associated with the paper "Generalized Adjusted Probabilistic Classify and Count (GAPCC)" by Andrew Baumgartner and colleagues. Separately identified third-party materials retain their own licenses. This license does not license the paper, underlying datasets, or separately licensed models or model weights.
+
+2. Permission for noncommercial research
+
+ISB grants you a worldwide, royalty-free, nonexclusive copyright license to use, copy, modify, and share the Software solely for noncommercial research and education conducted by or on behalf of nonprofit academic institutions, nonprofit research organizations, or government agencies. Students, staff, and collaborators may exercise these permissions within those activities.
+
+Permitted use includes research, education, and experimental validation in any field. Routine operational or production use requires a separate license.
+
+You may publish research findings and aggregate outputs produced through permitted use, including in commercially published journals. ISB claims no ownership of those findings or outputs under this license. Outputs that contain Software code remain subject to this license as to that code.
+
+3. Uses requiring a separate license
+
+You must obtain a separate written license from ISB before using the Software for any purpose outside Section 2, including:
+
+(a) Internal research, evaluation, or development by a for-profit business;
+(b) Developing or supporting commercial products, processes, or services, or providing analysis, consulting, or other services for a fee;
+(c) Research performed for or on behalf of a commercial entity, including sponsored research that grants the sponsor exclusive access to results or rights to exploit project results commercially;
+(d) Routine operational or production use; or
+(e) Collecting, scraping, or using the Software as training material for commercial artificial intelligence or machine learning models, or including it in datasets supplied for those purposes.
+
+An unrestricted commercial donation alone does not make otherwise permitted research commercial. Publication in a commercial journal, payment of an ordinary academic salary, or charging ordinary tuition does not by itself make the activity commercial. Nonprofit status alone does not make a commercial activity permissible.
+
+4. Sharing and attribution
+
+You may share original or modified Software without a software license fee if you retain this license and all copyright and attribution notices, clearly identify your changes, and distribute the ISB Software and modifications to it under these same terms. Each recipient receives permission from ISB subject to this license. Public availability, including through a GitHub fork, does not authorize uses outside this license. You may not offer broader rights in ISB's Software or imply endorsement by ISB or the authors.
+
+Please cite the associated paper in publications using the Software. This citation request is not an additional condition of the license.
+
+5. Other rights
+
+ISB retains rights not expressly granted here. No patent or trademark license is granted. If your proposed use requires a patent license, obtain it separately from the relevant patent holder. You remain responsible for permissions to use data, third-party code, and other materials. This license does not restrict rights you independently hold under another license or applicable law, and does not purport to control independently written implementations of the scientific methods described in the paper.
+
+6. No warranty or support
+
+The Software is experimental research software, supplied without any warranty, including warranties of accuracy, fitness for a particular purpose, merchantability, or noninfringement. ISB and the contributors have no
+obligation to maintain, update, validate, or support it. You are responsible for evaluating its suitability and validating its results.
+
+To the extent permitted by law, ISB and the contributors are not liable for losses or damages arising from the Software or its use, whether direct, indirect, incidental, special, or consequential, regardless of the legal theory and even if advised of the possibility of such damages.
+
+7. Compliance and duration
+
+Exercising the permissions granted here constitutes acceptance of these terms. Your permissions terminate automatically if you violate them and are reinstated if you remedy the violation within 30 days after discovering it. Reinstatement does not waive claims arising from the violation. After termination, you must stop activities that require this license. Compliant recipients retain their own rights. ISB may offer different terms for future releases; those changes do not alter this license for copies already received.
+
+For commercial licensing or other permissions, contact Dr. Jennifer Hadlock of Institute for Systems Biology [https://hadlock.isbscience.org/contact/] using the licensing contact identified in the repository README.

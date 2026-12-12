@@ -1,44 +1,44 @@
 ## List of co-authors for the GAPCC manuscript
 * Andrew Baumgartner,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA; Phenome Health, Seattle, WA, USA
-  - Role: First author, conceptualized the GAPCC design, conducted experiments, and prepared the manuscript
+  - Role: conceptualization of GAPCC design, derivation of mathematics, experiments design and implementation, development of code for QuOP and GAPCC, manuscript preparation
 
 * Jared C. Roach,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA
-  - Role: conducted experiments and prepared the manuscript
+  - Role: experiment design and validation for QuOP and GAPCC, contributions to manuscript preparation
 
 * Alexandra Ralevski,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA
-  - Role: provided design and model code for a preliminary CKD use case
+  - Role: design and model code for a preliminary CKD use case
 
 * Sevda Molani,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA
-  - Role: provided design and model code for a preliminary CKD use case
+  - Role: contributions to model code for a preliminary CKD use case
 
 * Qi Wei,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA
-  - Role: provided design and model code for a preliminary CKD use case, prepared the GitHub repository and code support for GAPCC
+  - Role: contributions to model code for a preliminary CKD use case, and GitHub repository and testing for QuOP and GAPCC
 
 * Trust Odia,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA
-  - Role: provided code support for a preliminary CKD use case
-
+  - Role: code support for a preliminary CKD use case
+ 
 * Noa Rappaport,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA; Phenome Health, Seattle, WA, USA
-  - Role: provided conceptual design for preliminary CKD use case
+  - Role: conceptual design for preliminary CKD use case and manuscript review
 
 * Lance Pflieger,
   - Affiliation: Phenome Health, Seattle, WA, USA; Center for Phenomic Health, The Buck Institute for Research on Aging, Novato, CA, USA
-  - Role: provided code support for a preliminary CKD use case
+  - Role: code support for a preliminary CKD use case
 
 * Leroy Hood,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA; Phenome Health, Seattle, WA, USA; Center for Phenomic Health, The Buck Institute for Research on Aging, Novato, CA, USA
-  - Role: conceptualization for CKD use case, funding acquisition
+  - Role: conceptualization of the preliminary CKD use case, funding acquisition
 
 * Peter Tarczy-Hornoch,
-  - Affiliation: Institute for Systems Biology, Seattle, WA, USA; Department of Biomedical Informatics and Medical Education, University of Washington, Seattle, WA, USA
-  - Role: preparation of manuscript for reporting methods
+  - Affiliation: Department of Biomedical Informatics and Medical Education, University of Washington, Seattle, WA, USA
+  - Role: preparation and review of manuscript
 
 * Jennifer Hadlock,
   - Affiliation: Institute for Systems Biology, Seattle, WA, USA; Department of Biomedical Informatics and Medical Education, University of Washington, Seattle, WA, USA
-  - Role: Corresponding author, conceptualized GAPCC design, funding acquisition
+  - Role: corresponding author, conceptualization of GAPCC design, experiment design, manuscript preparation, funding acquisition

@@ -25,8 +25,29 @@ These probabilities can also be used to compute the variance of the estimate und
 * `gapcc_validation.ipynb` -- notebook validating the GAPCC pipeline and its subset intervals using simulated data: two overlapping Gaussian classes in 5 dimensions, an XGBoost classifier, calibration data at prevalence 0.80, and deployment data at 0.15 (so only the class prevalence shifts, i.e., exact label shift). Conclusions hold for this toy only.
 * `tutorial.ipynb` -- a tutorial notebook on how to use GAPCC
 
-## Citations
-[add after preprint acceptance]
+## Citation
+
+[![arXiv](https://img.shields.io/badge/arXiv-2612.23455-b31b1b.svg)](https://arxiv.org/abs/2612.23455)
+
+If you use our code, please cite our preprint as shown below:
+
+> Baumgartner, A., Roach, J. C., Ralevski, A., Molani, S., Wei, Q., Odia, T.,
+> Rappaport, N., Pflieger, L., Hood, L., Tarczy-Hornoch, P., & Hadlock, J. (2026).
+> *Estimating counts and their uncertainty with generalized adjusted
+> probabilistic classify and count*. arXiv:2612.23455.
+> https://arxiv.org/abs/2612.23455
+
+```bibtex
+@misc{baumgartner2026gapcc,
+  title         = {Estimating counts and their uncertainty with generalized adjusted probabilistic classify and count},
+  author        = {Baumgartner, Andrew and Roach, Jared C. and Ralevski, Alexandra and Molani, Sevda and Wei, Qi and Odia, Trust and Rappaport, Noa and Pflieger, Lance and Hood, Leroy and Tarczy-Hornoch, Peter and Hadlock, Jennifer},
+  year          = {2026},
+  eprint        = {2612.23455},
+  archivePrefix = {arXiv},
+  primaryClass  = {stat.ME},
+  url           = {https://arxiv.org/abs/2612.23455}
+}
+```
 
 ## Licensing, IP, and institutional clearance statement
 The accompanying GAPCC software is separately licensed under the Institute for Systems Biology Noncommercial Research Software License and is not covered by the article’s CC BY license. See the repository LICENSE file `LICENSE.txt` for terms.
